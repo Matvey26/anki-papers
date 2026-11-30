@@ -52,7 +52,10 @@ def migrate_cards_to_contexts(connection: sqlite3.Connection) -> None:
     connection.execute("PRAGMA foreign_keys = OFF")
     connection.executescript(
         """
-        DROP TABLE IF EXISTS anki_note_links;
+        CREATE TEMP TABLE previous_note_links AS
+            SELECT user_id, site_card_id, direction, note_id, note_guid, created_at
+            FROM anki_note_links;
+        DROP TABLE anki_note_links;
         ALTER TABLE card_highlights RENAME TO card_highlights_by_target;
         ALTER TABLE cards RENAME TO cards_by_target;
         CREATE TABLE cards (
@@ -100,6 +103,10 @@ def migrate_cards_to_contexts(connection: sqlite3.Connection) -> None:
             PRIMARY KEY(user_id, site_card_id, direction),
             UNIQUE(user_id, note_id)
         );
+        INSERT INTO anki_note_links
+            SELECT l.* FROM previous_note_links l JOIN cards c
+              ON c.id = l.site_card_id AND c.user_id = l.user_id;
+        DROP TABLE previous_note_links;
         """
     )
     connection.commit()
@@ -107,30 +114,23 @@ def migrate_cards_to_contexts(connection: sqlite3.Connection) -> None:
 
 
 def synchronize_card_highlights_by_context(connection: sqlite3.Connection) -> None:
+    highlights = connection.execute(
+        """SELECT h.* FROM highlights h
+           WHERE h.status = 'ready' AND NOT EXISTS
+               (SELECT 1 FROM card_highlights ch WHERE ch.highlight_id = h.id)
+           ORDER BY h.created_at"""
+    ).fetchall()
+    if not highlights:
+        return
     cards = connection.execute("SELECT * FROM cards").fetchall()
-    semantic_cards_by_highlight = {
-        str(row["highlight_id"]): row
-        for row in connection.execute(
-            """SELECT card_highlights.highlight_id, cards.*
-               FROM card_highlights
-               JOIN cards ON cards.id = card_highlights.card_id
-               WHERE cards.semantic_version = 1"""
-        ).fetchall()
-    }
     cards_by_context = {card_context_key(row): row for row in cards}
     cards_by_target = {
         (int(row["user_id"]), normalize_target(row["target"])): row
         for row in cards
     }
-    connection.execute("DELETE FROM card_highlights")
-    highlights = connection.execute(
-        "SELECT * FROM highlights WHERE status = 'ready' ORDER BY created_at"
-    ).fetchall()
     for highlight in highlights:
         key = card_context_key(highlight)
-        card = semantic_cards_by_highlight.get(str(highlight["id"]))
-        if card is None:
-            card = cards_by_context.get(key)
+        card = cards_by_context.get(key)
         if card is None:
             template = cards_by_target.get((key[0], key[3]))
             card_id = str(uuid.uuid4())

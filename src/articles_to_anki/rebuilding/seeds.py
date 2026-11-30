@@ -139,6 +139,10 @@ def _collect_seeds(
                     continue
             elif highlight_id not in highlight_ids:
                 continue
+            # Restored Anki notes can omit the definition. Such a highlight
+            # still needs the regular analysis path during an explicit rebuild.
+            if not context.get("sense_definition_en") or not context.get("part_of_speech"):
+                continue
             seeds[highlight_id] = seed_analysis_from_context(context)
             seeds_old_cards[highlight_id] = card_id
     return seeds, seeds_old_cards

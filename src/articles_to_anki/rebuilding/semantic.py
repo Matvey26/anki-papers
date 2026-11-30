@@ -145,14 +145,15 @@ def rebuild_semantic_deck(
             cluster.translations,
             analysis.translations_ru,
         )
-        known_sentences = {
-            " ".join(str(item.get("sentence") or "").casefold().split())
-            for item in cluster.contexts
-            if item.get("sentence")
-        }
         sentence_key = " ".join(entry.sentence.casefold().split())
-        if sentence_key not in known_sentences:
+        previous = next((
+            item for item in cluster.contexts
+            if " ".join(str(item.get("sentence", "")).casefold().split()) == sentence_key
+        ), None)
+        if previous is None:
             cluster.contexts.append(source_context)
+        else:
+            previous.setdefault("highlight_ids", [previous["id"]]).append(entry.id)
         cluster.highlight_ids.append(entry.id)
         highlight_to_cluster[entry.id] = cluster.id
 

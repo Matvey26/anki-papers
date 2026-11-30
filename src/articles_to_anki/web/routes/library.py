@@ -14,7 +14,7 @@ from flask import (
 
 from articles_to_anki.documents.processing import enqueue_document_processing
 from articles_to_anki.storage.database import get_database
-from articles_to_anki.sync_ui import build_sync_status
+from articles_to_anki.sync_ui import card_sync_label, deleted_directions
 from articles_to_anki.web.auth import login_required, require_csrf
 from articles_to_anki.web.exports import reconcile_apkg_exports
 from articles_to_anki.web.uploads import owned_document, save_document
@@ -45,26 +45,12 @@ def register(app: Flask) -> None:
         anki_account = db.execute(
             "SELECT * FROM anki_accounts WHERE user_id = ?", (user_id,)
         ).fetchone()
-        active_sync = db.execute(
-            """SELECT * FROM sync_jobs
-               WHERE user_id = ? AND state IN ('queued', 'running')
-               ORDER BY created_at LIMIT 1""",
-            (user_id,),
-        ).fetchone()
-        latest_sync = db.execute(
-            "SELECT * FROM sync_jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 1",
-            (user_id,),
-        ).fetchone()
-        pending_words = sum(card["anki_synced_at"] is None for card in cards)
-        return render_template(
-            "dashboard.html",
-            documents=documents,
-            cards=cards,
-            anki_account=anki_account,
-            sync_status=build_sync_status(
-                anki_account, active_sync, latest_sync, pending_words
-            ),
-        )
+        deleted = deleted_directions(db, user_id)
+        labels = {
+            card["id"]: card_sync_label(card["anki_synced_at"], deleted.get(card["id"], set()), bool(anki_account))
+            for card in cards
+        }
+        return render_template("dashboard.html", documents=documents, cards=cards, sync_labels=labels)
 
     @app.post("/upload/pdf")
     @login_required

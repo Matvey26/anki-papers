@@ -1,7 +1,6 @@
 """web / routes / highlights."""
 from __future__ import annotations
 
-import json
 import uuid
 
 from flask import Flask, Response, abort, jsonify, redirect, request, session, url_for
@@ -10,8 +9,8 @@ from articles_to_anki.cards.enrichment import enqueue_reader_highlight_enrichmen
 from articles_to_anki.cards.text import (
     is_selectable_target,
     normalize_selected_text,
-    now,
 )
+from articles_to_anki.documents.highlight_store import store_highlight
 from articles_to_anki.documents.highlights import (
     clean_highlight_rects,
     delete_highlight_rows,
@@ -75,40 +74,12 @@ def register(app: Flask) -> None:
         if page_number < 1 or page_number > document["page_count"]:
             return jsonify(error="Некорректная страница."), 400
 
-        rects_json = json.dumps(rects, separators=(",", ":"))
-        timestamp = now()
-        database.execute(
-            """INSERT OR IGNORE INTO highlights
-               (id, user_id, document_id, target, sentence, page, rects_json,
-                translations_json, replacement, alternatives_json, status,
-                error, source, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, '[]', '', '[]', 'pending', NULL, 'reader', ?, ?)""",
-            (
-                highlight_id,
-                session["user_id"],
-                document_id,
-                target,
-                sentence,
-                page_number,
-                rects_json,
-                timestamp,
-                timestamp,
-            ),
+        row = store_highlight(
+            database, highlight_id=highlight_id, user_id=session["user_id"],
+            document_id=document_id, target=target, sentence=sentence,
+            page=page_number, rects=rects, source="reader",
         )
         database.commit()
-        row = database.execute(
-            """SELECT * FROM highlights
-               WHERE id = ? AND user_id = ? AND document_id = ?""",
-            (highlight_id, session["user_id"], document_id),
-        ).fetchone()
-        if row is None:
-            row = database.execute(
-                """SELECT * FROM highlights
-                   WHERE user_id = ? AND document_id = ? AND page = ? AND rects_json = ?""",
-                (session["user_id"], document_id, page_number, rects_json),
-            ).fetchone()
-        if row is None:
-            abort(500, "Не удалось сохранить выделение")
         if row["status"] == "ready":
             return jsonify(highlight=highlight_json(row))
         enqueue_reader_highlight_enrichment(

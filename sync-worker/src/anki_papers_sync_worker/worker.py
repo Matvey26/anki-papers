@@ -7,16 +7,18 @@ import sqlite3
 import tempfile
 import time
 from contextlib import closing, contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from .crypto import load_keys
+from .mirror_store import stage_mirror
+from .history import known_links as account_links, store_links
 from .official import (
     AuthenticationError,
     OfficialAnkiAdapter,
     PermanentSyncError,
-    RetryableSyncError,
 )
 
 RETRY_MINUTES = (1, 5, 15, 60)
@@ -27,7 +29,15 @@ def now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-from .state import SyncState, permanent_error_message
+from .state import SyncState
+
+
+def completed_card_ids(known: list[dict], observed: list[dict]) -> list[str]:
+    """Both directions must have a remote note or a user deletion."""
+    completed: dict[str, set[str]] = {}
+    for link in [*(item for item in known if item.get("deleted_at")), *observed]:
+        completed.setdefault(link["site_card_id"], set()).add(link["direction"])
+    return [cid for cid, directions in completed.items() if directions == {"meaning", "recall"}]
 
 
 class SyncWorker(SyncState):
@@ -81,26 +91,19 @@ class SyncWorker(SyncState):
                 return False
             try:
                 with self._user_lock(int(job["user_id"])):
-                    self._process(database, job)
-            except AuthenticationError:
+                    active = database.execute(
+                        "SELECT 1 FROM sync_jobs WHERE id=? AND state='running'", (job["id"],)
+                    ).fetchone()
+                    if active:
+                        self._process(database, job)
+            except Exception as exc:  # Job boundary; don't log credentials or backend details.
                 database.rollback()
-                self._auth_failed(database, job)
-            except PermanentSyncError as exc:
-                database.rollback()
-                detail = str(exc)
-                database.execute(
-                    """UPDATE anki_accounts SET state = 'error', last_error = ?, updated_at = ?
-                       WHERE user_id = ? AND state != 'needs_reconnect'""",
-                    (permanent_error_message(detail), now(), job["user_id"]),
-                )
-                self._finish_failed(database, job, f"configuration:{detail}")
-            except (RetryableSyncError, OSError, sqlite3.OperationalError) as exc:
-                database.rollback()
-                detail = str(exc) if isinstance(exc, RetryableSyncError) else type(exc).__name__
-                self._retry_or_fail(database, job, f"temporary:{detail}")
-            except Exception as exc:  # noqa: BLE001 - job boundary must contain unexpected failures
-                database.rollback()
-                self._retry_or_fail(database, job, f"internal:{type(exc).__name__}")
+                database.execute("BEGIN IMMEDIATE")
+                active = database.execute(
+                    "SELECT 1 FROM sync_jobs WHERE id = ? AND state = 'running'", (job["id"],)
+                ).fetchone()
+                if active:
+                    self._record_failure(database, job, exc)
             return True
 
     @contextmanager
@@ -147,12 +150,15 @@ class SyncWorker(SyncState):
             self._cancel_job(database, job)
             return
         cards = self._cards(database, user_id)
-        known_links = self._links(database, user_id)
+        scope = account["account_key"]
+        if not scope:
+            raise PermanentSyncError("missing_account_identity")
+        known_links = account_links(database, user_id, scope)
         temporary = Path(tempfile.mkdtemp(prefix=f"user-{user_id}-", dir=self.work_root))
         os.chmod(temporary, 0o700)
         collection_path = temporary / "collection.anki2"
         try:
-            if job["reason"] == "connect" or not account["mirror_path"]:
+            if job["reason"] == "connect" or account["state"] == "connecting" or not account["mirror_path"]:
                 username, password = self._decrypt_login(credentials)
                 result = self.adapter.connect(
                     collection_path, username, password, cards, known_links
@@ -161,21 +167,31 @@ class SyncWorker(SyncState):
                 if not self._connection_exists(database, user_id, credentials["updated_at"]):
                     self._cancel_job(database, job)
                     return
+                if isinstance(self.adapter, OfficialAnkiAdapter):
+                    from .recovered import adopt_recovered_clusters, preview_adopted
+
+                    if adopt_recovered_clusters(database, user_id, collection_path, known_links):
+                        links, existing, missing = preview_adopted(
+                            self.adapter, collection_path, self._cards(database, user_id), known_links
+                        )
+                        result = replace(result, links=links, existing=existing, missing=missing)
                 self._store_credentials(database, user_id, username, password, result.hkey)
-                mirror = self._store_mirror(user_id, collection_path)
-                self._replace_links(database, user_id, result.links)
-                database.execute(
-                    """UPDATE anki_accounts SET state = 'awaiting_deck',
-                       available_decks_json = ?, mirror_path = ?, mirror_nonce = ?,
-                       mirror_key_version = ?, preview_existing = ?, preview_missing = ?,
-                       last_error = NULL, updated_at = ? WHERE user_id = ?""",
-                    (
-                        json.dumps(result.decks, ensure_ascii=False),
-                        str(mirror[0]), mirror[1], mirror[2],
-                        result.existing, result.missing, now(), user_id,
-                    ),
-                )
-                self._finish_success(database, job)
+                with stage_mirror(
+                    database, self.mirror_root, user_id, self.keys, collection_path, account["mirror_path"]
+                ) as mirror:
+                    store_links(database, user_id, scope, result.links, now())
+                    database.execute(
+                        """UPDATE anki_accounts SET state = 'awaiting_deck',
+                           available_decks_json = ?, mirror_path = ?, mirror_nonce = ?,
+                           mirror_key_version = ?, preview_existing = ?, preview_missing = ?,
+                           last_error = NULL, updated_at = ? WHERE user_id = ?""",
+                        (
+                            json.dumps(result.decks, ensure_ascii=False),
+                            str(mirror[0]), mirror[1], mirror[2],
+                            result.existing, result.missing, now(), user_id,
+                        ),
+                    )
+                    self._finish_success(database, job)
                 return
             self._restore_mirror(account, user_id, collection_path)
             shutil.copy2(collection_path, temporary / "collection.backup.anki2")
@@ -220,28 +236,30 @@ class SyncWorker(SyncState):
                 self._store_credentials(
                     database, user_id, username, password, refreshed_hkey
                 )
-            mirror = self._store_mirror(user_id, collection_path)
-            self._replace_links(database, user_id, result.links)
-            timestamp = now()
-            database.executemany(
-                "UPDATE cards SET anki_synced_at = ? WHERE user_id = ? AND id = ?",
-                [(timestamp, user_id, card["id"]) for card in cards],
-            )
-            database.execute(
-                """UPDATE anki_accounts SET state = 'connected', available_decks_json = ?,
-                   mirror_path = ?, mirror_nonce = ?, mirror_key_version = ?,
-                   last_success_at = ?, last_error = NULL, last_added_count = ?, updated_at = ?
-                   WHERE user_id = ?""",
-                (
-                    json.dumps(result.decks, ensure_ascii=False), str(mirror[0]), mirror[1], mirror[2],
-                    timestamp, result.added, timestamp, user_id,
-                ),
-            )
-            database.execute(
-                "UPDATE user_credentials SET state = 'active', auth_failures = 0, updated_at = ? WHERE user_id = ?",
-                (timestamp, user_id),
-            )
-            self._finish_success(database, job)
+            with stage_mirror(
+                database, self.mirror_root, user_id, self.keys, collection_path, account["mirror_path"]
+            ) as mirror:
+                store_links(database, user_id, scope, result.links, now())
+                timestamp = now()
+                database.executemany(
+                    "UPDATE cards SET anki_synced_at = ? WHERE user_id = ? AND id = ?",
+                    [(timestamp, user_id, cid) for cid in completed_card_ids(known_links, result.links)],
+                )
+                database.execute(
+                    """UPDATE anki_accounts SET state = 'connected', available_decks_json = ?,
+                       mirror_path = ?, mirror_nonce = ?, mirror_key_version = ?,
+                       last_success_at = ?, last_error = NULL, last_added_count = ?, updated_at = ?
+                       WHERE user_id = ?""",
+                    (
+                        json.dumps(result.decks, ensure_ascii=False), str(mirror[0]), mirror[1], mirror[2],
+                        timestamp, result.added, timestamp, user_id,
+                    ),
+                )
+                database.execute(
+                    "UPDATE user_credentials SET state = 'active', auth_failures = 0, updated_at = ? WHERE user_id = ?",
+                    (timestamp, user_id),
+                )
+                self._finish_success(database, job)
         finally:
             shutil.rmtree(temporary, ignore_errors=True)
 
@@ -289,27 +307,29 @@ class SyncWorker(SyncState):
             self._store_credentials(
                 database, user_id, username, password, refreshed_hkey
             )
-        mirror = self._store_mirror(user_id, collection_path)
-        timestamp = now()
-        database.execute(
-            """UPDATE anki_accounts SET state = 'connected', available_decks_json = ?,
-               mirror_path = ?, mirror_nonce = ?, mirror_key_version = ?,
-               last_success_at = ?, last_error = NULL, last_added_count = 0, updated_at = ?
-               WHERE user_id = ?""",
-            (
-                json.dumps(result.decks, ensure_ascii=False), str(mirror[0]), mirror[1], mirror[2],
-                timestamp, timestamp, user_id,
-            ),
-        )
-        database.execute(
-            "UPDATE user_credentials SET state = 'active', auth_failures = 0, updated_at = ? WHERE user_id = ?",
-            (timestamp, user_id),
-        )
-        database.execute(
-            "UPDATE rebuild_jobs SET uploaded_to = ?, updated_at = ? WHERE id = ?",
-            (timestamp, timestamp, rebuild["id"]),
-        )
-        self._finish_success(database, job)
+        with stage_mirror(
+            database, self.mirror_root, user_id, self.keys, collection_path, account["mirror_path"]
+        ) as mirror:
+            timestamp = now()
+            database.execute(
+                """UPDATE anki_accounts SET state = 'connected', available_decks_json = ?,
+                   mirror_path = ?, mirror_nonce = ?, mirror_key_version = ?,
+                   last_success_at = ?, last_error = NULL, last_added_count = 0, updated_at = ?
+                   WHERE user_id = ?""",
+                (
+                    json.dumps(result.decks, ensure_ascii=False), str(mirror[0]), mirror[1], mirror[2],
+                    timestamp, timestamp, user_id,
+                ),
+            )
+            database.execute(
+                "UPDATE user_credentials SET state = 'active', auth_failures = 0, updated_at = ? WHERE user_id = ?",
+                (timestamp, user_id),
+            )
+            database.execute(
+                "UPDATE rebuild_jobs SET uploaded_to = ?, updated_at = ? WHERE id = ?",
+                (timestamp, timestamp, rebuild["id"]),
+            )
+            self._finish_success(database, job)
 
 def run_forever(worker: SyncWorker, poll_seconds: float = 2.0) -> None:
     worker.startup_cleanup()

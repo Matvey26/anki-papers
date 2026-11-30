@@ -6,7 +6,7 @@ import math
 import sqlite3
 from typing import Any
 
-from articles_to_anki.cards.text import normalize_target, now
+from articles_to_anki.cards.text import normalize_target, now, source_example_key
 
 
 def clean_highlight_rects(value: Any) -> list[dict[str, float]]:
@@ -69,6 +69,20 @@ def highlight_json(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+def discard_pending_highlight(database: sqlite3.Connection, row: sqlite3.Row, *, user_id: int) -> None:
+    # Roll back any partial card insert before checking another worker's result.
+    database.rollback()
+    database.execute("BEGIN IMMEDIATE")
+    current = database.execute(
+        "SELECT * FROM highlights WHERE id = ? AND user_id = ? AND status = 'pending'",
+        (row["id"], user_id),
+    ).fetchone()
+    if current is None:
+        database.commit()
+    else:
+        delete_highlight_rows(database, [current], user_id=user_id)
+
+
 def delete_highlight_rows(
     database: sqlite3.Connection,
     rows: list[sqlite3.Row],
@@ -105,13 +119,14 @@ def delete_highlight_rows(
         ).fetchone()
         if card is None:
             continue
-        replacement = database.execute(
+        remaining = database.execute(
             """SELECT highlights.* FROM highlights
                JOIN card_highlights ON card_highlights.highlight_id = highlights.id
                WHERE card_highlights.card_id = ? AND highlights.user_id = ?
-               ORDER BY highlights.created_at LIMIT 1""",
+               ORDER BY highlights.created_at, highlights.id""",
             (card_id, user_id),
-        ).fetchone()
+        ).fetchall()
+        replacement = remaining[0] if remaining else None
         if replacement is None:
             database.execute(
                 "DELETE FROM cards WHERE id = ? AND user_id = ?",
@@ -120,10 +135,19 @@ def delete_highlight_rows(
         elif card["semantic_version"] == 1:
             removed = removed_context_ids.get(card_id, set())
             contexts = json.loads(card["contexts_json"] or "[]")
-            contexts = [
-                item for item in contexts
-                if str(item.get("id")) not in removed
-            ]
+            sibling_ids = {
+                source_example_key(h["target"], h["sentence"]): h["id"] for h in remaining
+            }
+            retained = []
+            for item in contexts:
+                if str(item.get("id")) in removed:
+                    # Keep the displayed example while another occurrence still exists.
+                    sibling = sibling_ids.get(source_example_key(item["target"], item["sentence"]))
+                    if sibling is None:
+                        continue
+                    item = {**item, "id": sibling}
+                retained.append(item)
+            contexts = retained
             database.execute(
                 """UPDATE cards SET document_id = ?, target = ?, target_normalized = ?,
                    sentence = ?, page = ?, contexts_json = ?, csv_exported_at = NULL,

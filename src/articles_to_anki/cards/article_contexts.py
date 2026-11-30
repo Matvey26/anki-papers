@@ -195,13 +195,14 @@ def refresh_article_contexts(
         updated = retained + selected
         if updated == contexts:
             continue
-        database.execute(
+        wrote = database.execute(
             """UPDATE cards SET contexts_json = ?, csv_exported_at = NULL,
                apkg_exported_at = NULL, anki_synced_at = NULL
-               WHERE id = ? AND user_id = ?""",
-            (json.dumps(updated, ensure_ascii=False), card["id"], user_id),
+               WHERE id = ? AND user_id = ? AND contexts_json IS ?""",
+            (json.dumps(updated, ensure_ascii=False), card["id"], user_id, card["contexts_json"]),
         )
-        changed.add(str(card["id"]))
+        if wrote.rowcount:
+            changed.add(str(card["id"]))
     return changed
 
 

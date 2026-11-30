@@ -1,15 +1,16 @@
 """cards / llm_cache."""
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
-import os
 from pathlib import Path
 from typing import Any
 
 from articles_to_anki.cards.clusters import MissingApiKeyError
 from articles_to_anki.enrichment.clusters import analyse_cluster_assignment
 from articles_to_anki.enrichment.contexts import approve_context_candidates
+from articles_to_anki.storage.files import replace_managed_file
 from articles_to_anki.models import ClusterAnalysis, ClusterCandidate, ContextCandidate
 
 
@@ -27,11 +28,14 @@ def _read_cache_file(path: Path) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _write_cache_file(path: Path, cache: dict[str, Any]) -> None:
+def _store_result(path: Path, key: str, value: Any) -> None:
+    # Only lock the read/modify/write of the cached response, never the model call.
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
-    os.replace(temporary, path)
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        cache = _read_cache_file(path)
+        cache[key] = value
+        replace_managed_file(path, json.dumps(cache, ensure_ascii=False).encode())
 
 
 def _candidate_cache_payload(candidate: Any) -> dict[str, Any]:
@@ -110,9 +114,7 @@ def cluster_analysis_cached(
         api_key=api_key,
         model=model,
     )
-    cache = _read_cache_file(path)
-    cache[key] = analysis.model_dump()
-    _write_cache_file(path, cache)
+    _store_result(path, key, analysis.model_dump())
     return analysis, False
 
 
@@ -162,7 +164,5 @@ def context_approval_cached(
         api_key=api_key,
         model=model,
     )
-    cache = _read_cache_file(path)
-    cache[key] = sorted(approved)
-    _write_cache_file(path, cache)
+    _store_result(path, key, sorted(approved))
     return approved

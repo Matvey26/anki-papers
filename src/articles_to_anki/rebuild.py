@@ -12,7 +12,7 @@ from pathlib import Path
 import zstandard
 
 from articles_to_anki.apkg import checksum, plain_text
-from articles_to_anki.cards.rendering import semantic_card_rows
+from articles_to_anki.rebuilding.deletions import NoRebuildDirections, deleted_highlight_directions, rebuild_rows
 from articles_to_anki.rebuilding.collection import (
     _avoid_default_deck_id,
     _connect_collection,
@@ -71,12 +71,19 @@ def build_rebuilt_deck_apkg(
     cards = replay["cards"]
     if not cards:
         raise RuntimeError("Нет сохранённых слов для пересобранной колоды")
+    blocked = deleted_highlight_directions(database, user_id)
     rows: list[dict[str, str]] = []
+    suppressed = 0
     for card in cards:
         try:
-            rows.extend(semantic_card_rows(card))
+            rendered = rebuild_rows(card, blocked)
+            if not rendered:
+                suppressed += 1
+            rows.extend(rendered)
         except (KeyError, TypeError, ValueError):
             LOGGER.warning("Rebuild: skipping card %s without usable contexts", card["id"])
+    if not rows and suppressed == len(cards):
+        raise NoRebuildDirections("Все направления этих карточек удалены в Anki. Колода не создана.")
     if not rows:
         raise RuntimeError("Нет карточек для пересобранной колоды")
     progress(88, "Собираю APKG")

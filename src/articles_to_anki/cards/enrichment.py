@@ -18,8 +18,9 @@ from articles_to_anki.cards.clusters import (
     merge_semantic_translations,
 )
 from articles_to_anki.cards.llm_cache import _llm_cache_dir, cluster_analysis_cached
-from articles_to_anki.cards.text import normalize_selected_text, normalize_target, now
-from articles_to_anki.documents.highlights import delete_highlight_rows
+from articles_to_anki.cards.reuse import ready_or_reuse
+from articles_to_anki.cards.text import normalize_selected_text, normalize_target, now, source_example_key
+from articles_to_anki.documents.highlights import discard_pending_highlight
 from articles_to_anki.enrichment.prompts import DEFAULT_SEMANTIC_MODEL
 from articles_to_anki.sync_queue import enqueue_sync_job
 
@@ -35,21 +36,37 @@ def enrich_highlight_row(
 ) -> sqlite3.Row:
     timestamp = now()
     api_key = os.environ.get("OPENROUTER_API_KEY", "")
-    if not api_key:
-        raise MissingApiKeyError
     model = os.environ.get("OPENROUTER_SEMANTIC_MODEL", DEFAULT_SEMANTIC_MODEL)
     normalized_highlight = normalize_selected_text(str(row["target"]))
-    candidates = find_cluster_candidates(database, user_id, normalized_highlight)
-    analysis, _cached = cluster_analysis_cached(
-        _llm_cache_dir(Path(app.config["DATA_DIR"])),
-        user_id,
-        model=model,
-        target=str(row["target"]),
-        normalized_target=normalized_highlight,
-        sentence=str(row["sentence"]),
-        candidates=candidates,
-        api_key=api_key,
-    )
+
+    def reuse_if_ready() -> sqlite3.Row | None:
+        database.execute("BEGIN IMMEDIATE")
+        reusable = ready_or_reuse(database, row)
+        if reusable is not None:
+            database.commit()
+        return reusable
+
+    while True:
+        ready = reuse_if_ready()
+        if ready is not None:
+            return ready
+        candidates = find_cluster_candidates(database, user_id, normalized_highlight)
+        database.commit()
+        if not api_key:
+            raise MissingApiKeyError
+        analysis, _cached = cluster_analysis_cached(
+            _llm_cache_dir(Path(app.config["DATA_DIR"])), user_id, model=model,
+            target=str(row["target"]), normalized_target=normalized_highlight,
+            sentence=str(row["sentence"]), candidates=candidates, api_key=api_key,
+        )
+        ready = reuse_if_ready()
+        if ready is not None:
+            return ready
+        current = find_cluster_candidates(database, user_id, normalized_highlight)
+        if [c.cluster_id for c in current] == [c.cluster_id for c in candidates]:
+            break
+        # A competing analysis added/deleted a relevant sense. Ask with fresh candidates.
+        database.commit()
     candidates_by_id = {item.cluster_id: item for item in candidates}
     selected_candidate = candidates_by_id.get(analysis.cluster_id)
     leader = (
@@ -71,27 +88,35 @@ def enrich_highlight_row(
         "valid_substitutes_en": analysis.source_distractors.valid_substitutes_en,
         "valid_related_en": analysis.source_distractors.valid_related_en,
     }
-    if selected_candidate is not None:
+    if selected_candidate is None:
+        existing = database.execute(
+            """SELECT * FROM cards WHERE user_id = ? AND semantic_version = 1
+               AND target_normalized = ? AND part_of_speech = ? COLLATE NOCASE
+               AND sense_definition_en = ? COLLATE NOCASE ORDER BY created_at, id LIMIT 1""",
+            (user_id, normalize_target(leader), analysis.part_of_speech, analysis.cluster_definition_en),
+        ).fetchone()
+    else:
         existing = database.execute(
             "SELECT * FROM cards WHERE id = ? AND user_id = ?",
             (selected_candidate.cluster_id, user_id),
         ).fetchone()
-        if existing is None:
-            raise RuntimeError("Selected semantic card disappeared")
+
+    if existing is not None:
         contexts = json.loads(existing["contexts_json"] or "[]")
-        known = {str(item.get("id")) for item in contexts if isinstance(item, dict)}
-        known_sentences = {
-            " ".join(str(item.get("sentence") or "").casefold().split())
-            for item in contexts
-            if isinstance(item, dict) and item.get("sentence")
+        source_key = source_example_key(row["target"], row["sentence"])
+        known_examples = {
+            source_example_key(str(item.get("target", "")), str(item.get("sentence", "")))
+            for item in contexts if isinstance(item, dict) and item.get("source") != "article_context"
         }
-        source_sentence = " ".join(str(row["sentence"]).casefold().split())
-        added_contexts = (
-            []
-            if source_sentence in known_sentences
-            else [source_context]
-        )
-        contexts.extend(item for item in added_contexts if item["id"] not in known)
+        if source_key not in known_examples:
+            # A mined example at this location becomes a reader-selected context,
+            # eligible for recall and tied to the highlight lifecycle.
+            contexts = [
+                item for item in contexts
+                if item.get("source") != "article_context"
+                or source_example_key(item["target"], item["sentence"]) != source_key
+            ]
+            contexts.append(source_context)
         card_translations = merge_semantic_translations(
             json.loads(existing["translations_json"]),
             analysis.translations_ru,
@@ -212,11 +237,11 @@ def enqueue_reader_highlight_enrichment(
         except MissingApiKeyError:
             app.logger.error("OPENROUTER_API_KEY is missing; discarding highlight")
             if "row" in locals() and row is not None:
-                delete_highlight_rows(database, [row], user_id=user_id)
+                discard_pending_highlight(database, row, user_id=user_id)
         except Exception:
             app.logger.exception("Automatic highlight enrichment failed")
             if "row" in locals() and row is not None:
-                delete_highlight_rows(database, [row], user_id=user_id)
+                discard_pending_highlight(database, row, user_id=user_id)
         finally:
             database.close()
             with lock:

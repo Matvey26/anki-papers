@@ -199,7 +199,7 @@ def test_recent_cards_are_collapsed_after_five(tmp_path: Path) -> None:
 
     response = client.get("/dashboard")
     assert "Сохранённые слова" in response.text
-    assert "Каждое слово создаёт две карточки Anki" in response.text
+    assert response.text.count(">Сохранено</span>") == 6
     assert response.text.count('class="saved-card"') == 6
     assert 'class="card-list is-collapsed"' in response.text
     assert "Показать все · 6" in response.text

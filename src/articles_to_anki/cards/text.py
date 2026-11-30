@@ -20,6 +20,10 @@ def normalize_target(value: str) -> str:
     return normalize_selected_text(value)
 
 
+def source_example_key(target: str, sentence: str) -> tuple[str, str]:
+    return normalize_target(target), " ".join(sentence.casefold().split())
+
+
 def word_count_label(value: int) -> str:
     value = int(value)
     remainder = value % 100

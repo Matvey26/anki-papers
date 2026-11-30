@@ -20,10 +20,11 @@ from flask import (
 from articles_to_anki.cards.text import now
 from articles_to_anki.jobs.rebuild_status import _rebuild_deck_name_hint
 from articles_to_anki.security import encrypt_value, verify_password
+from articles_to_anki.storage.anki_history import account_key
 from articles_to_anki.storage.database import get_database
 from articles_to_anki.storage.files import remove_managed_files
 from articles_to_anki.sync_queue import enqueue_sync_job
-from articles_to_anki.sync_ui import build_sync_status
+from articles_to_anki.sync_ui import build_sync_status, deleted_directions
 from articles_to_anki.web.auth import (
     ankiweb_enabled_for_user,
     login_required,
@@ -68,6 +69,7 @@ def register(app: Flask) -> None:
         return render_template(
             "settings.html",
             account=account,
+            deleted_note_count=sum(map(len, deleted_directions(database, session["user_id"]).values())),
             credentials=credentials,
             jobs=jobs,
             sync_status=build_sync_status(
@@ -144,14 +146,27 @@ def register(app: Flask) -> None:
                 timestamp,
             ),
         )
+        scope = account_key(session["user_id"], ankiweb_id)
         database.execute(
-            """INSERT INTO anki_accounts (user_id, state, updated_at)
-               VALUES (?, 'connecting', ?)
+            """UPDATE sync_jobs SET state='cancelled', updated_at=?, finished_at=?
+               WHERE user_id=? AND state='running'""",
+            (timestamp, timestamp, session["user_id"]),
+        )
+        # These links describe the active connection. The account-scoped history
+        # survives a disconnect and is projected back on a successful download.
+        database.execute("DELETE FROM anki_note_links WHERE user_id = ?", (session["user_id"],))
+        database.execute(
+            """INSERT INTO anki_accounts (user_id, state, updated_at, account_key)
+               VALUES (?, 'connecting', ?, ?)
                ON CONFLICT(user_id) DO UPDATE SET
-                 state = 'connecting', last_error = NULL,
+                 state = 'connecting', last_error = NULL, account_key = excluded.account_key,
+                 preview_existing=0, preview_missing=0,
+                 mirror_path=CASE WHEN anki_accounts.account_key=excluded.account_key THEN mirror_path END,
+                 mirror_nonce=CASE WHEN anki_accounts.account_key=excluded.account_key THEN mirror_nonce END,
+                 mirror_key_version=CASE WHEN anki_accounts.account_key=excluded.account_key THEN mirror_key_version END,
                  available_decks_json = '[]', selected_deck_id = NULL,
                  selected_deck_name = NULL, updated_at = excluded.updated_at""",
-            (session["user_id"], timestamp),
+            (session["user_id"], timestamp, scope),
         )
         enqueue_sync_job(database, session["user_id"], "connect", delay_seconds=0)
         database.commit()

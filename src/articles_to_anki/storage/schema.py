@@ -6,6 +6,7 @@ import sqlite3
 from flask import Flask
 
 from articles_to_anki.cards.text import now
+from articles_to_anki.storage.anki_history import migrate_anki_history
 from articles_to_anki.storage.migrations import (
     migrate_cards_to_contexts,
     purge_llm_generated_contexts,
@@ -294,6 +295,7 @@ def init_database(app: Flask) -> None:
             (now(),),
         )
         connection.execute("DELETE FROM highlights WHERE status = 'failed'")
+        migrate_anki_history(connection, app.config.get("ANKI_CREDENTIAL_KEYS", {}))
         purge_llm_generated_contexts(connection)
         synchronize_card_highlights_by_context(connection)
         connection.execute("PRAGMA optimize")

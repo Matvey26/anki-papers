@@ -15,10 +15,10 @@ from articles_to_anki.cards.article_contexts import refresh_article_contexts
 from articles_to_anki.cards.clusters import MissingApiKeyError
 from articles_to_anki.cards.enrichment import enrich_highlight_row
 from articles_to_anki.cards.text import normalize_target, now
+from articles_to_anki.documents.highlight_store import store_highlight
 from articles_to_anki.documents.highlights import (
     clean_highlight_rects,
-    delete_highlight_rows,
-    highlight_rects_match,
+    discard_pending_highlight,
 )
 from articles_to_anki.documents.pdf import write_pdf_without_native_highlights
 from articles_to_anki.documents.text_cache import load_or_extract_document_text
@@ -91,32 +91,11 @@ def process_document_highlights(app: Flask, document_id: str, user_id: int) -> N
         database.commit()
         extracted = extract_highlights(source_path, document_text=document_text)
         write_pdf_without_native_highlights(source_path, stored_path)
-        database.execute(
-            "DELETE FROM highlights WHERE document_id = ? AND user_id = ? AND source = 'pdf_import'",
-            (document_id, user_id),
-        )
-        timestamp = now()
-        imported_ids: list[str] = []
+        database.execute("BEGIN IMMEDIATE")
+        imported_ids: dict[str, None] = {}
         for item in extracted:
             rects = clean_highlight_rects(item.rects)
             rects_json = json.dumps(rects, separators=(",", ":"))
-            reader_candidates = database.execute(
-                """SELECT target, rects_json FROM highlights
-                   WHERE user_id = ? AND document_id = ? AND page = ?
-                     AND source = 'reader'""",
-                (user_id, document_id, item.context.source_page),
-            ).fetchall()
-            duplicate_reader_highlight = any(
-                normalize_target(candidate["target"])
-                == normalize_target(item.context.target)
-                and highlight_rects_match(
-                    rects,
-                    clean_highlight_rects(json.loads(candidate["rects_json"])),
-                )
-                for candidate in reader_candidates
-            )
-            if duplicate_reader_highlight:
-                continue
             identity = f"{item.context.source_page}:{rects_json}:{normalize_target(item.context.target)}"
             try:
                 namespace = uuid.UUID(document_id)
@@ -131,31 +110,13 @@ def process_document_highlights(app: Flask, document_id: str, user_id: int) -> N
             ).fetchone()
             if deleted is not None:
                 continue
-            database.execute(
-                """INSERT OR IGNORE INTO highlights
-                   (id, user_id, document_id, target, sentence, page, rects_json,
-                    translations_json, replacement, alternatives_json, status,
-                    error, source, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, '[]', '', '[]', 'pending',
-                           NULL, 'pdf_import', ?, ?)""",
-                (
-                    highlight_id,
-                    user_id,
-                    document_id,
-                    item.context.target,
-                    item.context.sentence,
-                    item.context.source_page,
-                    rects_json,
-                    timestamp,
-                    timestamp,
-                ),
+            row = store_highlight(
+                database, highlight_id=highlight_id, user_id=user_id, document_id=document_id,
+                target=item.context.target, sentence=item.context.sentence,
+                page=item.context.source_page, rects=rects, source="pdf_import",
             )
-            row = database.execute(
-                "SELECT id, source FROM highlights WHERE user_id = ? AND document_id = ? AND page = ? AND rects_json = ?",
-                (user_id, document_id, item.context.source_page, rects_json),
-            ).fetchone()
-            if row is not None and row["source"] == "pdf_import":
-                imported_ids.append(row["id"])
+            if row["source"] == "pdf_import" and row["status"] == "pending":
+                imported_ids[row["id"]] = None
         database.commit()
 
         discarded = 0
@@ -180,11 +141,11 @@ def process_document_highlights(app: Flask, document_id: str, user_id: int) -> N
                 app.logger.error(
                     "OPENROUTER_API_KEY is missing; discarding imported highlight"
                 )
-                delete_highlight_rows(database, [row], user_id=user_id)
+                discard_pending_highlight(database, row, user_id=user_id)
             except Exception:
                 discarded += 1
                 app.logger.exception("Imported highlight enrichment failed")
-                delete_highlight_rows(database, [row], user_id=user_id)
+                discard_pending_highlight(database, row, user_id=user_id)
 
         article_context_cards = refresh_article_contexts(
             database, user_id, data_dir=Path(app.config["DATA_DIR"])

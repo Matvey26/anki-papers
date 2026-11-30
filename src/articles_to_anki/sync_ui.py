@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -73,6 +74,30 @@ def sync_error_text(code: str | None) -> str | None:
     return "Синхронизация завершилась с ошибкой."
 
 
+def deleted_directions(database: sqlite3.Connection, user_id: int) -> dict[str, set[str]]:
+    rows = database.execute(
+        """SELECT h.site_card_id, h.direction FROM anki_sync_history h
+           JOIN anki_accounts a ON a.user_id=h.user_id AND a.account_key=h.account_key
+           WHERE h.user_id=? AND h.deleted_at IS NOT NULL""", (user_id,),
+    )
+    by_card: dict[str, set[str]] = {}
+    for card_id, direction in rows:
+        by_card.setdefault(card_id, set()).add(direction)
+    return by_card
+
+
+def card_sync_label(synced_at: str | None, deleted: set[str], connected: bool) -> str:
+    if not connected:
+        return "Сохранено"
+    if deleted == {"meaning", "recall"}:
+        return "Обе карточки удалены в Anki"
+    if "meaning" in deleted:
+        return "Карточка на значение удалена в Anki"
+    if "recall" in deleted:
+        return "Обратная карточка удалена в Anki"
+    return "Сверено с Anki" if synced_at else "Ожидает сверки"
+
+
 def build_sync_status(
     account: Any | None,
     active_job: Any | None,
@@ -88,7 +113,6 @@ def build_sync_status(
         "progress": 0,
         "active": False,
         "pending_words": pending_words,
-        "pending_notes": pending_words * 2,
     }
     if account is None:
         return status
@@ -179,11 +203,11 @@ def build_sync_status(
     elif account_state == "connected":
         status.update(
             tone="success",
-            title="AnkiWeb синхронизирован",
+            title="Есть изменения для AnkiWeb" if pending_words else "AnkiWeb синхронизирован",
             message=(
-                f"Ожидают отправки: {pending_words} сохранённых слов, {pending_words * 2} карточек."
+                "При следующей синхронизации сверим изменения с коллекцией."
                 if pending_words
-                else "Все сохранённые слова отправлены в AnkiWeb."
+                else "Все сохранённые слова прошли сверку с AnkiWeb."
             ),
             stage="Готово",
             progress=100,

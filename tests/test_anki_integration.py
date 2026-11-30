@@ -142,6 +142,22 @@ def test_official_disposable_sync_server_preserves_personal_cards(tmp_path: Path
         assert len(desktop.find_notes('tag:"anki_papers::context-1"')) == 2
         assert len(desktop.find_notes('tag:"anki_papers::context-2"')) == 2
         assert desktop.get_note(managed_id)["Front"] == "user edited managed note"
+        # Delete one direction on a real second Anki client. The worker
+        # must remember the deletion across incremental syncs and reconnects.
+        desktop.remove_notes([managed_id])
+        assert desktop.sync_collection(auth, sync_media=False).required == output.NO_CHANGES
+        desktop.close()
+        deleted = adapter.sync(mirror, connected.hkey, 1, cards, second.links)
+        tombstone = next(link for link in deleted.links if link["note_id"] == managed_id)
+        assert tombstone["deleted_at"] and deleted.added == 0
+        fresh_mirror = tmp_path / "new-connection.anki2"
+        preview = adapter.connect(fresh_mirror, "worker-user", "worker-password", cards, deleted.links)
+        assert preview.missing == 0 and preview.existing == 3
+        again = adapter.sync(fresh_mirror, preview.hkey, 1, cards, deleted.links)
+        assert again.added == 0
+        desktop = Collection(str(desktop_path))
+        desktop.sync_collection(auth, sync_media=False)
+        assert desktop.find_notes('tag:"anki_papers::context-1" tag:"direction::meaning"') == []
         desktop.close()
     finally:
         server.terminate()

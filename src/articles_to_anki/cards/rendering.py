@@ -37,7 +37,7 @@ def cards_to_csv(cards: list[sqlite3.Row]) -> bytes:
     return ("\ufeff" + stream.getvalue()).encode("utf-8")
 
 
-def semantic_card_rows(card: sqlite3.Row) -> list[dict[str, str]]:
+def semantic_card_rows(card: sqlite3.Row | dict, *, directions=("meaning", "recall")) -> list[dict[str, str]]:
     """Two fields only: works in CSV and APKG Basic-like note types."""
     contexts = json.loads(card["contexts_json"] or "[]")
     if not contexts:
@@ -67,23 +67,7 @@ def semantic_card_rows(card: sqlite3.Row) -> list[dict[str, str]]:
             })
         return rendered
 
-    meaning_rendered = render(
-        [item for item in contexts if _semantic_context_enabled(item, "meaning")]
-    )
-    recall_rendered = render(
-        [item for item in contexts if _semantic_context_enabled(item, "recall")]
-    )
-    if not meaning_rendered or not recall_rendered:
-        raise ValueError("Semantic card has no contexts for one direction")
-    meaning_payload = html.escape(
-        json.dumps(meaning_rendered, ensure_ascii=False), quote=True
-    )
-    recall_payload = html.escape(
-        json.dumps(recall_rendered, ensure_ascii=False), quote=True
-    )
     key = html.escape(str(card["id"]), quote=True)
-    front = _semantic_front_html(meaning_payload, key, "front", meaning_rendered[0])
-    recall = _semantic_front_html(recall_payload, key, "recall", recall_rendered[0])
     translations = "<br>".join(
         f"• {html.escape(value)}" for value in translations_values
     )
@@ -94,24 +78,20 @@ def semantic_card_rows(card: sqlite3.Row) -> list[dict[str, str]]:
         str(card["family_key"] or card["lemma"]),
     ).strip("_") or "word"
     common = f"anki_papers::{card['id']} semantic::v1 family::{family_tag}"
-    meaning_back = _semantic_back_html(
-        meaning_payload,
-        key,
-        "front",
-        meaning_rendered[0],
-        f"<br>{translations}<br><small>{sense}</small>",
-    )
-    recall_back = _semantic_back_html(
-        recall_payload,
-        key,
-        "recall",
-        recall_rendered[0],
-        "",
-    )
-    return [
-        {"Front": front, "Back": meaning_back, "Tags": f"{common} card::meaning"},
-        {"Front": recall, "Back": recall_back, "Tags": f"{common} card::recall"},
-    ]
+    rows = []
+    for direction in directions:
+        rendered = render([item for item in contexts if _semantic_context_enabled(item, direction)])
+        if not rendered:
+            raise ValueError("Semantic card has no contexts for requested direction")
+        payload = html.escape(json.dumps(rendered, ensure_ascii=False), quote=True)
+        side = "front" if direction == "meaning" else "recall"
+        details = f"<br>{translations}<br><small>{sense}</small>" if direction == "meaning" else ""
+        rows.append({
+            "Front": _semantic_front_html(payload, key, side, rendered[0]),
+            "Back": _semantic_back_html(payload, key, side, rendered[0], details),
+            "Tags": f"{common} card::{direction}",
+        })
+    return rows
 
 
 def _semantic_context_enabled(context: dict[str, Any], direction: str) -> bool:

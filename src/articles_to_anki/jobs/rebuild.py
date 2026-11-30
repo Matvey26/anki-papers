@@ -12,6 +12,7 @@ from flask import Flask
 
 from articles_to_anki.cards.text import now
 from articles_to_anki.jobs.rebuild_status import _mark_rebuild_job, prune_rebuild_jobs
+from articles_to_anki.rebuilding.deletions import NoRebuildDirections
 from articles_to_anki.storage.mirrors import decrypt_mirror_collection
 from articles_to_anki.sync_queue import enqueue_sync_job
 
@@ -157,6 +158,8 @@ def run_rebuild_job(
             if temporary_path is not None:
                 temporary_path.unlink(missing_ok=True)
             raise
+    except NoRebuildDirections as exc:
+        error = str(exc)
     except Exception:
         app.logger.exception("Deck rebuild job %s failed", job_id)
         error = (

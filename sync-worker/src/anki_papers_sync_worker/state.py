@@ -12,6 +12,7 @@ from .crypto import EncryptedValue, decrypt, encrypt
 from .official import (
     AuthenticationError,
     PermanentSyncError,
+    RetryableSyncError,
 )
 
 RETRY_MINUTES = (1, 5, 15, 60)
@@ -69,15 +70,6 @@ class SyncState:
             ),
         )
 
-    def _store_mirror(self, user_id: int, collection_path: Path) -> tuple[Path, bytes, int]:
-        encrypted = encrypt(collection_path.read_bytes(), user_id, "collection_mirror", self.keys)
-        destination = self.mirror_root / f"{user_id}.anki2.enc"
-        temporary = destination.with_suffix(".tmp")
-        temporary.write_bytes(encrypted.ciphertext)
-        os.chmod(temporary, 0o600)
-        os.replace(temporary, destination)
-        return destination, encrypted.nonce, encrypted.key_version
-
     def _restore_mirror(self, account: sqlite3.Row, user_id: int, destination: Path) -> None:
         mirror = Path(account["mirror_path"]).resolve()
         if self.mirror_root not in mirror.parents:
@@ -114,34 +106,22 @@ class SyncState:
             for row in rows
         ]
 
-    @staticmethod
-    def _links(database: sqlite3.Connection, user_id: int) -> list[dict[str, Any]]:
-        return [
-            dict(row)
-            for row in database.execute(
-                """SELECT site_card_id, direction, note_id, note_guid
-                   FROM anki_note_links WHERE user_id = ?""",
-                (user_id,),
-            ).fetchall()
-        ]
-
-    @staticmethod
-    def _replace_links(
-        database: sqlite3.Connection, user_id: int, links: list[dict[str, Any]]
-    ) -> None:
-        timestamp = now()
-        for link in links:
-            database.execute(
-                """INSERT INTO anki_note_links
-                   (user_id, site_card_id, direction, note_id, note_guid, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(user_id, site_card_id, direction) DO UPDATE SET
-                     note_id = excluded.note_id, note_guid = excluded.note_guid""",
-                (
-                    user_id, link["site_card_id"], link["direction"],
-                    link["note_id"], link["note_guid"], timestamp,
-                ),
+    def _record_failure(self, db: sqlite3.Connection, job: sqlite3.Row, exc: Exception) -> None:
+        if isinstance(exc, AuthenticationError):
+            self._auth_failed(db, job)
+        elif isinstance(exc, PermanentSyncError):
+            detail = str(exc)
+            db.execute(
+                """UPDATE anki_accounts SET state='error', last_error=?, updated_at=?
+                   WHERE user_id=? AND state != 'needs_reconnect'""",
+                (permanent_error_message(detail), now(), job["user_id"]),
             )
+            self._finish_failed(db, job, f"configuration:{detail}")
+        elif isinstance(exc, (RetryableSyncError, OSError, sqlite3.OperationalError)):
+            detail = str(exc) if isinstance(exc, RetryableSyncError) else type(exc).__name__
+            self._retry_or_fail(db, job, f"temporary:{detail}")
+        else:
+            self._retry_or_fail(db, job, f"internal:{type(exc).__name__}")
 
     def _auth_failed(self, database: sqlite3.Connection, job: sqlite3.Row) -> None:
         user_id = int(job["user_id"])

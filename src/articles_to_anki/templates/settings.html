@@ -36,9 +36,10 @@
         <progress class="sync-progress-track" aria-label="Этап синхронизации" value="{{ sync_status['progress'] }}" max="100">{{ sync_status['progress'] }}%</progress>
         <dl class="sync-meta">
           {% if sync_status.get('selected_deck') %}<div><dt>Целевая колода</dt><dd>{{ sync_status['selected_deck'] }}</dd></div>{% endif %}
-          <div><dt>Сохранённые слова</dt><dd>{{ sync_status['pending_words'] }} ожидают · {{ sync_status['pending_notes'] }} карточек</dd></div>
+          <div><dt>Слов ожидают сверки</dt><dd>{{ sync_status['pending_words'] }}</dd></div>
+          {% if deleted_note_count %}<div><dt>Карточек удалено в Anki</dt><dd>{{ deleted_note_count }}</dd></div>{% endif %}
           {% if sync_status.get('last_success_at') %}<div><dt>Последний успех</dt><dd>{{ sync_status['last_success_label'] }}</dd></div>{% endif %}
-          {% if sync_status.get('last_added_count') %}<div><dt>Добавлено тогда</dt><dd>{{ sync_status['last_added_count'] }} карточек</dd></div>{% endif %}
+          {% if sync_status.get('last_success_at') %}<div><dt>Карточек добавлено при последней синхронизации</dt><dd>{{ sync_status['last_added_count'] }}</dd></div>{% endif %}
         </dl>
       </div>
     </div>
@@ -48,7 +49,7 @@
         <div>
           <span class="eyebrow">Следующий шаг</span>
           <h3>Куда добавлять карточки?</h3>
-          <p>В Anki уже найдено {{ account['preview_existing'] }} связанных карточек. Будет добавлено {{ account['preview_missing'] }} карточек для {{ account['preview_missing'] // 2 }} сохранённых слов.</p>
+          <p>Связанных карточек в Anki — {{ account['preview_existing'] }}. По результатам сверки к добавлению — {{ account['preview_missing'] }}.</p>
         </div>
         <form class="deck-action-form" action="{{ url_for('select_anki_deck') }}" method="post">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

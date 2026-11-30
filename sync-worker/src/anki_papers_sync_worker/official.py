@@ -24,6 +24,17 @@ from .errors import AuthenticationError, PermanentSyncError, RetryableSyncError
 from .notes import NoteReconciler
 
 
+def _merge_observations(*observations: list[dict]) -> list[dict]:
+    links = {}
+    for group in observations:
+        for link in group:
+            key = link["site_card_id"], link["direction"]
+            if links.get(key, {}).get("deleted_at"):
+                continue
+            links[key] = {**link, "deleted_at": link.get("deleted_at") or link.get("deleted")}
+    return list(links.values())
+
+
 class OfficialAnkiAdapter(NoteReconciler):
     """Sync transport. Full upload has no call path."""
 
@@ -103,20 +114,31 @@ class OfficialAnkiAdapter(NoteReconciler):
             collection = Collection(str(collection_path))
             auth = SyncAuth(hkey=hkey, endpoint=self.endpoint)
             self._normal_or_download(collection, auth)
-            links, _existing, _missing, added = self._reconcile_and_add(
-                collection, cards, deck_id, known_links
-            )
+            confirmed = known_links or []
             for _ in range(3):
-                downloaded = self._normal_or_download(collection, auth)
-                if not downloaded:
-                    break
-                links, _existing, _missing, newly_added = self._reconcile_and_add(
-                    collection, cards, deck_id, known_links
+                # Remember links observed on the server separately from local
+                # additions: a full download discards unpushed local changes.
+                remote, _, _ = self._reconcile(
+                    collection, cards, add=False, deck_id=deck_id, known_links=confirmed
                 )
-                added = newly_added
+                confirmed = _merge_observations(confirmed, remote)
+                links, _, _, added = self._reconcile_and_add(
+                    collection, cards, deck_id, confirmed
+                )
+                if not self._normal_or_download(collection, auth):
+                    break
             else:
-                collection.close()
                 raise RetryableSyncError("repeated_full_sync")
+
+            # A normal sync can receive a deletion during the push. Inspect the
+            # resulting collection before committing links or assigning success.
+            final_links, _, _ = self._reconcile(
+                collection, cards, add=False, deck_id=deck_id,
+                known_links=_merge_observations(confirmed, links),
+            )
+            links = _merge_observations(
+                [link for link in confirmed if link.get("deleted_at")], final_links
+            )
             status = collection.sync_status(auth)
             if status.required != status.NO_CHANGES:
                 collection.close()
