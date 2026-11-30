@@ -16,15 +16,22 @@ def enqueue_sync_job(
     *,
     delay_seconds: int = 30,
 ) -> str:
+    if not database.in_transaction:
+        database.execute("BEGIN IMMEDIATE")
     timestamp = datetime.now(UTC)
     run_after = (timestamp + timedelta(seconds=max(delay_seconds, 0))).isoformat()
     existing = database.execute(
-        """SELECT id FROM sync_jobs
-           WHERE user_id = ? AND state = 'queued'
+        """SELECT id, reason FROM sync_jobs
+           WHERE user_id = ? AND state = 'queued' AND (reason = 'rebuild_import') = ?
            ORDER BY created_at LIMIT 1""",
-        (user_id,),
+        (user_id, reason == "rebuild_import"),
     ).fetchone()
     if existing:
+        if existing["reason"] in {"highlight_deleted", "connect"} and delay_seconds > 0:
+            # A debounced addition must not postpone an explicit deletion.
+            return str(existing["id"])
+        if existing["reason"] in {"highlight_deleted", "connect"} and reason != "connect":
+            reason = existing["reason"]
         database.execute(
             """UPDATE sync_jobs
                SET reason = ?, run_after = ?, updated_at = ?

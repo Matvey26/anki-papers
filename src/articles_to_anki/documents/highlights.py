@@ -6,7 +6,7 @@ import math
 import sqlite3
 from typing import Any
 
-from articles_to_anki.cards.text import normalize_target, now, source_example_key
+from articles_to_anki.documents.highlight_deletions import delete_highlight_rows
 
 
 def clean_highlight_rects(value: Any) -> list[dict[str, float]]:
@@ -77,102 +77,6 @@ def discard_pending_highlight(database: sqlite3.Connection, row: sqlite3.Row, *,
         "SELECT * FROM highlights WHERE id = ? AND user_id = ? AND status = 'pending'",
         (row["id"], user_id),
     ).fetchone()
-    if current is None:
-        database.commit()
-    else:
+    if current is not None:
         delete_highlight_rows(database, [current], user_id=user_id)
-
-
-def delete_highlight_rows(
-    database: sqlite3.Connection,
-    rows: list[sqlite3.Row],
-    *,
-    user_id: int,
-) -> None:
-    if not rows:
-        return
-    card_ids: set[str] = set()
-    removed_context_ids: dict[str, set[str]] = {}
-    timestamp = now()
-    for row in rows:
-        linked = database.execute(
-            "SELECT card_id FROM card_highlights WHERE highlight_id = ?",
-            (row["id"],),
-        ).fetchall()
-        card_ids.update(link["card_id"] for link in linked)
-        for link in linked:
-            removed_context_ids.setdefault(str(link["card_id"]), set()).add(str(row["id"]))
-        database.execute(
-            """INSERT OR IGNORE INTO deleted_highlights
-               (highlight_id, user_id, document_id, created_at)
-               VALUES (?, ?, ?, ?)""",
-            (row["id"], user_id, row["document_id"], timestamp),
-        )
-        database.execute(
-            "DELETE FROM highlights WHERE id = ? AND user_id = ?",
-            (row["id"], user_id),
-        )
-
-    for card_id in card_ids:
-        card = database.execute(
-            "SELECT * FROM cards WHERE id = ? AND user_id = ?", (card_id, user_id)
-        ).fetchone()
-        if card is None:
-            continue
-        remaining = database.execute(
-            """SELECT highlights.* FROM highlights
-               JOIN card_highlights ON card_highlights.highlight_id = highlights.id
-               WHERE card_highlights.card_id = ? AND highlights.user_id = ?
-               ORDER BY highlights.created_at, highlights.id""",
-            (card_id, user_id),
-        ).fetchall()
-        replacement = remaining[0] if remaining else None
-        if replacement is None:
-            database.execute(
-                "DELETE FROM cards WHERE id = ? AND user_id = ?",
-                (card_id, user_id),
-            )
-        elif card["semantic_version"] == 1:
-            removed = removed_context_ids.get(card_id, set())
-            contexts = json.loads(card["contexts_json"] or "[]")
-            sibling_ids = {
-                source_example_key(h["target"], h["sentence"]): h["id"] for h in remaining
-            }
-            retained = []
-            for item in contexts:
-                if str(item.get("id")) in removed:
-                    # Keep the displayed example while another occurrence still exists.
-                    sibling = sibling_ids.get(source_example_key(item["target"], item["sentence"]))
-                    if sibling is None:
-                        continue
-                    item = {**item, "id": sibling}
-                retained.append(item)
-            contexts = retained
-            database.execute(
-                """UPDATE cards SET document_id = ?, target = ?, target_normalized = ?,
-                   sentence = ?, page = ?, contexts_json = ?, csv_exported_at = NULL,
-                   apkg_exported_at = NULL, anki_synced_at = NULL
-                   WHERE id = ? AND user_id = ?""",
-                (
-                    replacement["document_id"], card["target"], card["target_normalized"],
-                    replacement["sentence"], replacement["page"],
-                    json.dumps(contexts, ensure_ascii=False), card_id, user_id,
-                ),
-            )
-        else:
-            database.execute(
-                """UPDATE cards
-                   SET document_id = ?, target = ?, target_normalized = ?,
-                       sentence = ?, page = ?
-                   WHERE id = ? AND user_id = ?""",
-                (
-                    replacement["document_id"],
-                    replacement["target"],
-                    normalize_target(replacement["target"]),
-                    replacement["sentence"],
-                    replacement["page"],
-                    card_id,
-                    user_id,
-                ),
-            )
     database.commit()

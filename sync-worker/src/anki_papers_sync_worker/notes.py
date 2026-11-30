@@ -7,10 +7,18 @@ from typing import Any
 from .adopted_contexts import extend_adopted
 from .errors import PermanentSyncError
 from .note_matching import NoteIndex, field_hash, site_evidence
+from .removed_contexts import remove_linked_contexts
 from .rendering import _card_sides
 
 MANAGED_NOTETYPE_NAME = "Anki Papers"
 SEMANTIC_NOTETYPE_NAME = "Anki Papers Semantic"
+
+
+def managed_note_guid(card_id: str, direction: str) -> str:
+    from anki.utils import base91
+
+    digest = hashlib.sha256(f"{card_id}:{direction}".encode()).digest()
+    return base91(int.from_bytes(digest[:8], "big"))
 
 
 class NoteReconciler:
@@ -97,6 +105,8 @@ class NoteReconciler:
                     note = self._add_note(collection, card, direction, deck_id)
                 else:
                     existing += 1
+                if add and card.get("removed_contexts"):
+                    previous = remove_linked_contexts(collection, note, card, direction, previous)
                 old_hash = previous.get("field_hash") if previous else None
                 signature = baseline = None
                 adopted = extend_adopted(collection, note, card, direction, previous or {}, add)
@@ -167,7 +177,6 @@ class NoteReconciler:
     @staticmethod
     def _add_note(collection: Any, card: dict[str, Any], direction: str, deck_id: int) -> Any:
         from anki.decks import DeckId
-        from anki.utils import base91
 
         notetype = (
             NoteReconciler._semantic_notetype(collection)
@@ -175,12 +184,7 @@ class NoteReconciler:
             else NoteReconciler._managed_notetype(collection)
         )
         note = collection.new_note(notetype)
-        note.guid = base91(
-            int.from_bytes(
-                hashlib.sha256(f"{card['id']}:{direction}".encode()).digest()[:8],
-                "big",
-            )
-        )
+        note.guid = managed_note_guid(card["id"], direction)
         front, back = _card_sides(card, direction)
         note.fields[0] = front
         note.fields[1] = back

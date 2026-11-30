@@ -28,11 +28,10 @@ from articles_to_anki.cards.text import (
     safe_download_name,
 )
 from articles_to_anki.cards.translation import quick_translation_groups
-from articles_to_anki.documents.highlights import delete_highlight_rows
+from articles_to_anki.documents.highlight_deletions import delete_highlight_rows, delete_site_card
 from articles_to_anki.documents.pdf import add_pdf_highlights
 from articles_to_anki.storage.database import get_database
 from articles_to_anki.storage.files import remove_managed_files
-from articles_to_anki.sync_queue import enqueue_sync_job
 from articles_to_anki.web.auth import login_required, require_csrf
 from articles_to_anki.web.uploads import owned_document
 
@@ -123,7 +122,9 @@ def register(app: Flask) -> None:
     def delete_article(document_id: str) -> Response:
         require_csrf()
         document = owned_document(document_id, "pdf")
-        highlight_rows = get_database().execute(
+        database = get_database()
+        database.execute("BEGIN IMMEDIATE")
+        highlight_rows = database.execute(
             "SELECT * FROM highlights WHERE document_id = ? AND user_id = ?",
             (document_id, session["user_id"]),
         ).fetchall()
@@ -134,32 +135,25 @@ def register(app: Flask) -> None:
             for highlight_id in highlight_ids
         )
         delete_highlight_rows(
-            get_database(),
+            database,
             highlight_rows,
             user_id=session["user_id"],
         )
-        changed_cards = remove_article_contexts_for_document(
-            get_database(),
+        remove_article_contexts_for_document(
+            database,
             session["user_id"],
             document_id,
         )
-        get_database().execute(
+        # Record cards from older databases that have no card_highlights row.
+        for card in database.execute(
+            "SELECT * FROM cards WHERE user_id=? AND document_id=?", (session["user_id"], document_id),
+        ).fetchall():
+            delete_site_card(database, card)
+        database.execute(
             "DELETE FROM documents WHERE id = ? AND user_id = ?",
             (document_id, session["user_id"]),
         )
-        if changed_cards:
-            account = get_database().execute(
-                "SELECT state FROM anki_accounts WHERE user_id = ?",
-                (session["user_id"],),
-            ).fetchone()
-            if account is not None and account["state"] in {"connected", "syncing", "error"}:
-                enqueue_sync_job(
-                    get_database(),
-                    session["user_id"],
-                    "article_deleted",
-                    delay_seconds=0,
-                )
-        get_database().commit()
+        database.commit()
 
         with app.extensions["highlight_jobs_lock"]:
             if document_id in app.extensions["highlight_jobs"]:

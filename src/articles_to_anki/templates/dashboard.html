@@ -6,9 +6,15 @@
     <h1>Библиотека</h1>
     <p>Читайте PDF и сохраняйте выделенные слова в словарь.</p>
   </div>
-  <form class="upload-inline" action="{{ url_for('upload_pdf') }}" method="post" enctype="multipart/form-data">
+  <form id="pdf-upload" action="{{ url_for('upload_pdf') }}" method="post" enctype="multipart/form-data" data-max-bytes="{{ pdf_size_limit }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <label class="file-button">Добавить PDF<input name="file" type="file" accept=".pdf,application/pdf" required onchange="this.form.submit()"></label>
+    <label for="pdf-file">Статья в PDF · до {{ pdf_size_limit // 1048576 }} МБ</label>
+    <div class="upload-controls">
+      <input id="pdf-file" name="file" type="file" accept=".pdf,application/pdf" required>
+      <button class="primary" type="submit">Загрузить</button>
+    </div>
+    <output id="upload-status" aria-live="polite"></output>
+    <progress id="upload-progress" max="100" aria-label="Загрузка PDF" hidden></progress>
   </form>
 </header>
 
@@ -64,7 +70,7 @@
           <span class="card-sync-badge {{ 'is-synced' if card['anki_synced_at'] else 'is-pending' }}">{{ sync_labels[card['id']] }}</span>
           <form action="{{ url_for('delete_card', card_id=card['id']) }}" method="post">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <button class="link-button danger" title="Карточка и выделение удалятся вместе">Удалить</button>
+            <button class="link-button danger" title="Удалить все выделения этого значения и обе связанные карточки в Anki">Удалить слово</button>
           </form>
         </article>
       {% endfor %}
@@ -79,7 +85,7 @@
   <div class="confirm-dialog-content">
     <h2>Удалить статью?</h2>
     <p><strong id="delete-article-name"></strong></p>
-    <p>PDF, хайлайты и связанные карточки удалятся без возможности восстановления.</p>
+    <p>PDF и его выделения будут удалены. Если у слова останутся выделения в других статьях, его карточки в Anki сохранятся. При удалении последнего выделения обе стороны удалятся из Anki.</p>
     <div class="confirm-dialog-actions">
       <button class="secondary" type="button" data-delete-cancel>Отмена</button>
       <form id="delete-article-form" method="post">
@@ -91,5 +97,6 @@
 </dialog>
 {% endblock %}
 {% block scripts %}
+<script src="{{ url_for('static', filename='pdf-upload.js') }}" type="module"></script>
 <script src="{{ url_for('static', filename='dashboard.js') }}"></script>
 {% endblock %}

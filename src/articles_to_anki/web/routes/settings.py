@@ -149,7 +149,7 @@ def register(app: Flask) -> None:
         scope = account_key(session["user_id"], ankiweb_id)
         database.execute(
             """UPDATE sync_jobs SET state='cancelled', updated_at=?, finished_at=?
-               WHERE user_id=? AND state='running'""",
+               WHERE user_id=? AND state IN ('running','queued')""",
             (timestamp, timestamp, session["user_id"]),
         )
         # These links describe the active connection. The account-scoped history

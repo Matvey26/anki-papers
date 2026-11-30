@@ -19,8 +19,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     data_dir = args.data_dir.resolve()
     worker = SyncWorker(data_dir / "app.sqlite3", data_dir)
-    worker.startup_cleanup()
     if args.once:
+        worker.startup_cleanup()
         worker.run_once()
         return 0
     run_forever(worker, max(args.poll_seconds, 0.25))

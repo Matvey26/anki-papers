@@ -188,8 +188,20 @@ def init_database(app: Flask) -> None:
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_sync_jobs_one_queued_user
-                ON sync_jobs(user_id) WHERE state = 'queued';
+            DROP INDEX IF EXISTS idx_sync_jobs_one_queued_user;
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_sync_jobs_queued_by_kind
+                ON sync_jobs(user_id, (reason = 'rebuild_import')) WHERE state = 'queued';
+            CREATE TABLE IF NOT EXISTS anki_site_deletions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                account_key TEXT NOT NULL,
+                site_card_id TEXT NOT NULL,
+                delete_card INTEGER NOT NULL CHECK(delete_card IN (0,1)),
+                removed_contexts_json TEXT NOT NULL DEFAULT '[]',
+                note_guids_json TEXT NOT NULL DEFAULT '{}'
+            );
+            CREATE INDEX IF NOT EXISTS idx_anki_site_deletions_account
+                ON anki_site_deletions(user_id, account_key, id);
             CREATE INDEX IF NOT EXISTS idx_sync_jobs_ready
                 ON sync_jobs(state, run_after, created_at);
             CREATE TABLE IF NOT EXISTS rebuild_jobs (
@@ -218,6 +230,10 @@ def init_database(app: Flask) -> None:
             );
             """
         )
+        deleted_columns = {row[1] for row in connection.execute("PRAGMA table_info(deleted_highlights)")}
+        for column in ("target_key", "sentence_key"):
+            if column not in deleted_columns:
+                connection.execute(f"ALTER TABLE deleted_highlights ADD COLUMN {column} TEXT")
         document_columns = {
             row[1] for row in connection.execute("PRAGMA table_info(documents)")
         }

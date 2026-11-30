@@ -161,8 +161,9 @@ class SyncState:
         run_after = (datetime.now(UTC) + timedelta(minutes=delay)).isoformat()
         queued = database.execute(
             """SELECT id, attempts FROM sync_jobs
-               WHERE user_id = ? AND state = 'queued' AND id != ? LIMIT 1""",
-            (job["user_id"], job["id"]),
+               WHERE user_id = ? AND state = 'queued' AND id != ?
+                 AND (reason = 'rebuild_import') = ? LIMIT 1""",
+            (job["user_id"], job["id"], job["reason"] == "rebuild_import"),
         ).fetchone()
         if queued:
             database.execute(

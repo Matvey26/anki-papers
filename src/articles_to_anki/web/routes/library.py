@@ -5,19 +5,21 @@ from flask import (
     Flask,
     Response,
     flash,
+    jsonify,
     redirect,
     render_template,
     request,
     session,
     url_for,
 )
+from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
 
 from articles_to_anki.documents.processing import enqueue_document_processing
 from articles_to_anki.storage.database import get_database
 from articles_to_anki.sync_ui import card_sync_label, deleted_directions
 from articles_to_anki.web.auth import login_required, require_csrf
 from articles_to_anki.web.exports import reconcile_apkg_exports
-from articles_to_anki.web.uploads import owned_document, save_document
+from articles_to_anki.web.uploads import PDF_SIZE_LIMIT, UploadTooLarge, owned_document, save_document
 
 
 def register(app: Flask) -> None:
@@ -50,23 +52,40 @@ def register(app: Flask) -> None:
             card["id"]: card_sync_label(card["anki_synced_at"], deleted.get(card["id"], set()), bool(anki_account))
             for card in cards
         }
-        return render_template("dashboard.html", documents=documents, cards=cards, sync_labels=labels)
+        return render_template("dashboard.html", documents=documents, cards=cards, sync_labels=labels,
+                               pdf_size_limit=PDF_SIZE_LIMIT)
 
     @app.post("/upload/pdf")
     @login_required
     def upload_pdf() -> Response:
-        require_csrf()
-        upload = request.files.get("file")
+        wants_json = request.accept_mimetypes.best == "application/json"
         try:
-            document_id = save_document(upload, "pdf")
-        except (ValueError, OSError) as exc:
-            flash(str(exc), "error")
+            require_csrf()
+            document_id = save_document(request.files.get("file"), "pdf")
+        except (RequestEntityTooLarge, UploadTooLarge):
+            message, status = f"PDF больше {PDF_SIZE_LIMIT // 1024 // 1024} МБ.", 413
+        except BadRequest:
+            if not wants_json:
+                raise
+            message, status = "Обновите страницу и выберите файл ещё раз.", 400
+        except ValueError as exc:
+            message, status = str(exc), 422
+        except Exception:
+            app.logger.exception("Could not save uploaded PDF")
+            message, status = "Сервер не смог сохранить PDF. Попробуйте позже.", 500
         else:
             if app.config["AUTO_PROCESS_UPLOADS"]:
                 enqueue_document_processing(app, document_id, session["user_id"])
-                flash("Статья загружена. Хайлайты обрабатываются в фоне.", "success")
+                message = "Статья загружена. Хайлайты обрабатываются в фоне."
             else:
-                flash("Статья загружена.", "success")
+                message = "Статья загружена."
+            flash(message, "success")
+            if wants_json:
+                return jsonify(redirect_url=url_for("dashboard")), 201
+            return redirect(url_for("dashboard"))
+        if wants_json:
+            return jsonify(error=message), status
+        flash(message, "error")
         return redirect(url_for("dashboard"))
 
     @app.post("/upload/apkg")

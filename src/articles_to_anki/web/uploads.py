@@ -7,11 +7,17 @@ from pathlib import Path
 from typing import Any
 
 from flask import abort, current_app, session
-from pypdf import PdfReader
+from pypdf.errors import FileNotDecryptedError, PyPdfError
 
 from articles_to_anki.cards.text import now
 from articles_to_anki.documents.pdf import write_pdf_without_native_highlights
 from articles_to_anki.storage.database import get_database
+
+PDF_SIZE_LIMIT = 50 * 1024 * 1024
+
+
+class UploadTooLarge(ValueError):
+    pass
 
 
 def save_document(upload: Any, kind: str) -> str:
@@ -32,18 +38,23 @@ def save_document(upload: Any, kind: str) -> str:
     stored_path = user_dir / f"{document_id}{extension}"
     source_path = user_dir / f"{document_id}.source.pdf" if kind == "pdf" else None
     upload_path = source_path or stored_path
-    upload.save(upload_path)
-    size_limit = 50 * 1024 * 1024 if kind == "pdf" else 80 * 1024 * 1024
-    if upload_path.stat().st_size > size_limit:
-        upload_path.unlink(missing_ok=True)
-        raise ValueError(f"Файл больше {size_limit // 1024 // 1024} МБ.")
+    size_limit = PDF_SIZE_LIMIT if kind == "pdf" else 80 * 1024 * 1024
     page_count = 0
     text_path: Path | None = None
     try:
+        upload.save(upload_path)
+        size = upload_path.stat().st_size
+        if size > size_limit:
+            raise UploadTooLarge(f"Файл больше {size_limit // 1024 // 1024} МБ.")
         if kind == "pdf":
-            reader = PdfReader(upload_path)
-            page_count = len(reader.pages)
-            write_pdf_without_native_highlights(upload_path, stored_path)
+            try:
+                page_count = write_pdf_without_native_highlights(upload_path, stored_path)
+            except FileNotDecryptedError as exc:
+                raise ValueError("PDF защищён паролем. Загрузите копию без пароля.") from exc
+            except (PyPdfError, ValueError, RecursionError) as exc:
+                raise ValueError("Не удалось прочитать PDF. Попробуйте пересохранить файл.") from exc
+            if not page_count:
+                raise ValueError("В PDF нет страниц.")
         get_database().execute(
             """INSERT INTO documents
                (id, user_id, kind, name, stored_path, source_path, text_path,
@@ -58,7 +69,7 @@ def save_document(upload: Any, kind: str) -> str:
                 str(source_path) if source_path else None,
                 str(text_path) if text_path else None,
                 page_count,
-                upload_path.stat().st_size,
+                size,
                 "queued" if kind == "pdf" and current_app.config["AUTO_PROCESS_UPLOADS"] else "idle",
                 now(),
             ),

@@ -12,6 +12,7 @@ JOB_REASONS = {
     "initial_sync": "Первая синхронизация",
     "manual": "Ручная синхронизация",
     "card_saved": "Новые карточки",
+    "highlight_deleted": "Удаление выделений",
     "rebuild_import": "Пересборка в AnkiWeb",
 }
 

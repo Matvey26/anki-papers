@@ -22,7 +22,7 @@ from pypdf.generic import (
 from articles_to_anki.documents.highlights import clean_highlight_rects
 
 
-def write_pdf_without_native_highlights(source: Path, destination: Path) -> None:
+def write_pdf_without_native_highlights(source: Path, destination: Path) -> int:
     reader = PdfReader(source)
     writer = PdfWriter()
     writer.clone_document_from_reader(reader)
@@ -58,6 +58,7 @@ def write_pdf_without_native_highlights(source: Path, destination: Path) -> None
             writer.write(temporary_handle)
         PdfReader(temporary)
         os.replace(temporary, destination)
+        return len(writer.pages)
     finally:
         temporary.unlink(missing_ok=True)
 

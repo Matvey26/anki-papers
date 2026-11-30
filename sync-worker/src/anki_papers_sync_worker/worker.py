@@ -15,6 +15,8 @@ from typing import Any
 from .crypto import load_keys
 from .mirror_store import stage_mirror
 from .history import known_links as account_links, store_links
+from .site_deletions import acknowledge, pending_deletions
+from .restart import recover_on_start
 from .official import (
     AuthenticationError,
     OfficialAnkiAdapter,
@@ -63,11 +65,7 @@ class SyncWorker(SyncState):
         self.lock_root.mkdir(parents=True, exist_ok=True, mode=0o700)
 
     def startup_cleanup(self) -> None:
-        for child in self.work_root.iterdir():
-            if child.is_dir():
-                shutil.rmtree(child)
-            else:
-                child.unlink(missing_ok=True)
+        recover_on_start(self)
 
     def connect_database(self) -> sqlite3.Connection:
         database = sqlite3.connect(self.database_path, timeout=10)
@@ -107,13 +105,14 @@ class SyncWorker(SyncState):
             return True
 
     @contextmanager
-    def _user_lock(self, user_id: int):
+    def _user_lock(self, user_id: int, *, blocking: bool = True):
         import fcntl
 
         lock_path = self.lock_root / f"{user_id}.lock"
         with lock_path.open("a+b") as handle:
             os.chmod(lock_path, 0o600)
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            flags = fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB
+            fcntl.flock(handle.fileno(), flags)
             try:
                 yield
             finally:
@@ -140,6 +139,7 @@ class SyncWorker(SyncState):
 
     def _process(self, database: sqlite3.Connection, job: sqlite3.Row) -> None:
         user_id = int(job["user_id"])
+        database.execute("BEGIN")
         credentials = database.execute(
             "SELECT * FROM user_credentials WHERE user_id = ?", (user_id,)
         ).fetchone()
@@ -154,6 +154,8 @@ class SyncWorker(SyncState):
         if not scope:
             raise PermanentSyncError("missing_account_identity")
         known_links = account_links(database, user_id, scope)
+        deletions = pending_deletions(database, user_id, scope)
+        database.commit()
         temporary = Path(tempfile.mkdtemp(prefix=f"user-{user_id}-", dir=self.work_root))
         os.chmod(temporary, 0o700)
         collection_path = temporary / "collection.anki2"
@@ -209,25 +211,18 @@ class SyncWorker(SyncState):
             database.commit()
             refreshed_hkey = None
             hkey = self._decrypt_hkey(credentials)
-            try:
-                result = self.adapter.sync(
-                    collection_path,
-                    hkey,
-                    int(account["selected_deck_id"]),
-                    cards,
-                    known_links,
+            def sync_with_key(key):
+                return self.adapter.sync(
+                    collection_path, key, int(account["selected_deck_id"]), cards, known_links,
+                    **({"deletions": deletions} if deletions else {}),
                 )
+
+            try:
+                result = sync_with_key(hkey)
             except AuthenticationError:
                 username, password = self._decrypt_login(credentials)
-                refreshed = self.adapter.login(collection_path, username, password)
-                refreshed_hkey = refreshed
-                result = self.adapter.sync(
-                    collection_path,
-                    refreshed,
-                    int(account["selected_deck_id"]),
-                    cards,
-                    known_links,
-                )
+                refreshed_hkey = self.adapter.login(collection_path, username, password)
+                result = sync_with_key(refreshed_hkey)
             database.execute("BEGIN IMMEDIATE")
             if not self._connection_exists(database, user_id, credentials["updated_at"]):
                 self._cancel_job(database, job)
@@ -240,6 +235,7 @@ class SyncWorker(SyncState):
                 database, self.mirror_root, user_id, self.keys, collection_path, account["mirror_path"]
             ) as mirror:
                 store_links(database, user_id, scope, result.links, now())
+                acknowledge(database, deletions)
                 timestamp = now()
                 database.executemany(
                     "UPDATE cards SET anki_synced_at = ? WHERE user_id = ? AND id = ?",

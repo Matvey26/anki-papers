@@ -15,7 +15,7 @@ html, body { margin: 0; min-height: 100%; }
 body { background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
 a { color: var(--accent); text-decoration: none; }
 button, input, select { font: inherit; }
-button, .file-button { cursor: pointer; }
+button { cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: .5; }
 
 .topbar { height: 58px; padding: 0 max(20px, calc((100vw - 980px) / 2)); display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border); background: var(--surface); }
@@ -33,11 +33,18 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .page h2 { margin: 38px 0 14px; font-size: 20px; }
 .page-heading { display: flex; justify-content: space-between; align-items: end; gap: 20px; }
 .page-heading p, .reader-heading p { margin: 7px 0 0; color: var(--muted); }
-.primary, .secondary, .file-button { min-height: 40px; padding: 9px 15px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid transparent; border-radius: 7px; font-weight: 650; }
-.primary, .file-button { background: var(--accent); color: white; }
+.primary, .secondary { min-height: 40px; padding: 9px 15px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid transparent; border-radius: 7px; font-weight: 650; }
+.primary { background: var(--accent); color: white; }
 .secondary { border-color: var(--border); background: var(--surface); color: var(--text); }
 .full { width: 100%; }
-.file-button input { display: none; }
+#pdf-upload { width: min(100%, 360px); min-width: 0; }
+#pdf-upload label { color: var(--muted); font-size: 13px; }
+.upload-controls { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.upload-controls input { flex: 1; width: 0; min-width: 0; font: inherit; font-size: 13px; }
+.upload-controls input::file-selector-button { margin-right: 7px; padding: 9px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 7px; cursor: pointer; }
+#upload-status:not(:empty) { display: block; margin-top: 8px; font-size: 13px; overflow-wrap: anywhere; }
+#upload-status.is-error { color: var(--danger); }
+#upload-progress { width: 100%; height: 7px; accent-color: var(--accent); }
 .link-button { padding: 0; border: 0; background: none; color: var(--accent); }
 .link-button.danger { color: var(--danger); }
 .notice { margin-bottom: 18px; padding: 11px 13px; border: 1px solid #bdd5bf; border-radius: 7px; background: #eef8ef; }
@@ -156,7 +163,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   .topbar { padding: 0 12px; }
   .topbar nav { gap: 10px; }
   .sync-button { padding: 6px 8px; font-size: 12px; }
-  .page-heading { align-items: start; }
+  .page-heading { align-items: start; flex-wrap: wrap; }
   .page h1 { font-size: 27px; }
   .summary div { padding: 12px; text-align: center; }
   .summary strong { font-size: 19px; }

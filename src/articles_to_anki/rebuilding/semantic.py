@@ -12,7 +12,7 @@ from articles_to_anki.cards.clusters import (
     merge_semantic_translations,
 )
 from articles_to_anki.cards.llm_cache import _llm_cache_dir, cluster_analysis_cached
-from articles_to_anki.cards.text import normalize_selected_text, normalize_target, now
+from articles_to_anki.cards.text import normalize_selected_text, normalize_target, now, source_example_key
 from articles_to_anki.enrichment.prompts import DEFAULT_SEMANTIC_MODEL
 from articles_to_anki.models import ClusterAnalysis
 from articles_to_anki.rebuilding.constants import LOGGER, ProgressReporter
@@ -29,6 +29,7 @@ from articles_to_anki.rebuilding.seeds import (
     _highlight_entries,
 )
 from articles_to_anki.rebuilding.types import RebuildCluster
+from articles_to_anki.storage.anki_deletions import dismissed_examples
 
 
 def rebuild_semantic_deck(
@@ -159,6 +160,7 @@ def rebuild_semantic_deck(
 
     parsed_documents, indexes = _docs_and_indexes(database, user_id)
     old_mined = _old_mined_contexts(database, user_id)
+    dismissed = dismissed_examples(database, user_id)
     cluster_count = max(len(clusters), 1)
     for cluster_index, cluster in enumerate(clusters):
         progress(
@@ -174,7 +176,7 @@ def rebuild_semantic_deck(
                 sentence_key = " ".join(
                     str(item.get("sentence") or "").casefold().split()
                 )
-                if sentence_key in known_sentences:
+                if sentence_key in known_sentences or source_example_key(item["target"], item["sentence"]) in dismissed:
                     continue
                 cluster.contexts.append(dict(item))
                 known_sentences.add(sentence_key)
@@ -187,6 +189,7 @@ def rebuild_semantic_deck(
                 user_id=user_id,
                 api_key=api_key,
                 model=model,
+                dismissed=dismissed,
             )
         )
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Set
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from articles_to_anki.cards.context_selection import (
     _select_article_context_candidates,
 )
 from articles_to_anki.cards.llm_cache import _llm_cache_dir, context_approval_cached
+from articles_to_anki.cards.text import source_example_key
 from articles_to_anki.constants import (
     CONTEXT_APPROVAL_CANDIDATE_LIMIT,
     CONTEXT_CANDIDATES_PER_DOCUMENT,
@@ -104,6 +106,7 @@ def _mined_contexts_for_cluster(
     user_id: int,
     api_key: str,
     model: str,
+    dismissed: Set[tuple[str, str]] = frozenset(),
 ) -> list[dict[str, Any]]:
     retained = [
         item for item in cluster.contexts if item.get("source") != "article_context"
@@ -135,8 +138,9 @@ def _mined_contexts_for_cluster(
             )
         )
         for exact, occurrence in collected[:CONTEXT_CANDIDATES_PER_DOCUMENT]:
-            sentence_key = " ".join(occurrence.sentence.casefold().split())
-            if sentence_key in known_sentences:
+            key = source_example_key(occurrence.target, occurrence.sentence)
+            sentence_key = key[1]
+            if sentence_key in known_sentences or key in dismissed:
                 continue
             if not _article_context_is_readable(occurrence.sentence):
                 continue

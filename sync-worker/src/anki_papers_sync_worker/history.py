@@ -4,6 +4,8 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
+from .site_deletions import remember_inflight_link
+
 
 def known_links(db: sqlite3.Connection, user_id: int, scope: str) -> list[dict[str, Any]]:
     return [dict(row) for row in db.execute(
@@ -23,7 +25,7 @@ def store_links(db: sqlite3.Connection, user_id: int, scope: str, links: list[di
     for link in links:
         cid, direction = link["site_card_id"], link["direction"]
         if not db.execute("SELECT 1 FROM cards WHERE id=? AND user_id=?", (cid, user_id)).fetchone():
-            # The highlight may have been removed while the network sync ran.
+            remember_inflight_link(db, user_id, scope, link)
             continue
         identity = (user_id, scope, cid, direction)
         deleted_at = timestamp if link.get("deleted") or link.get("deleted_at") else None

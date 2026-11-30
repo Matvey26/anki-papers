@@ -9,6 +9,7 @@ from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
+from .context_identity import excerpt_windows, overlapping_selection
 from .note_matching import Markup, normalized, note_evidence
 
 
@@ -48,26 +49,9 @@ def _cloud_groups(path: Path):
         for evidence in sides.values():
             for target, sentence in evidence.passages:
                 by_sentence[sentence][target].add(key)
-                for window in _windows(target, sentence):
+                for window in excerpt_windows(target, sentence):
                     by_excerpt[window].add(key)
     return by_sentence, by_excerpt, descriptions
-
-
-def _windows(target, sentence):
-    # Older exports clipped long sentences at different offsets. Require an
-    # exact excerpt on both sides of the selected word and a unique group.
-    for match in re.finditer(r"(?<!\w)" + re.escape(target) + r"(?!\w)", sentence):
-        left = sentence[max(0, match.start() - 24):match.start()]
-        right = sentence[match.end():match.end() + 24]
-        if len(left) == len(right) == 24:
-            yield target, left, right
-
-
-def _same_selection(target: str, other: str) -> bool:
-    # Old PDF annotations sometimes covered adjacent words ("It comprises"),
-    # or a single token of a phrase. Require exactly the same source sentence.
-    short, long = sorted((target, other), key=len)
-    return f" {short} " in f" {long} "
 
 
 def _group_for(highlight, passages):
@@ -76,10 +60,10 @@ def _group_for(highlight, passages):
     terms = by_sentence.get(sentence, {})
     target = normalized(highlight["target"])
     keys = terms.get(target) or {
-        key for term, ids in terms.items() if _same_selection(target, term) for key in ids
+        key for term, ids in terms.items() if overlapping_selection(target, term) for key in ids
     }
     if not keys:
-        keys = {key for window in _windows(target, sentence) for key in by_excerpt.get(window, ())}
+        keys = {key for window in excerpt_windows(target, sentence) for key in by_excerpt.get(window, ())}
     return next(iter(keys)) if len(keys) == 1 else None
 
 

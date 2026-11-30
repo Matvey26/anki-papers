@@ -16,6 +16,8 @@ from articles_to_anki.cards.context_selection import (
     _select_article_context_candidates,
 )
 from articles_to_anki.cards.llm_cache import _llm_cache_dir, context_approval_cached
+from articles_to_anki.cards.text import source_example_key
+from articles_to_anki.storage.anki_deletions import dismissed_examples, record_site_deletion
 from articles_to_anki.constants import (
     CONTEXT_APPROVAL_CANDIDATE_LIMIT,
     CONTEXT_CANDIDATES_PER_DOCUMENT,
@@ -67,6 +69,7 @@ def refresh_article_contexts(
            WHERE user_id = ? AND kind = 'pdf' ORDER BY created_at""",
         (user_id,),
     ).fetchall()
+    dismissed = dismissed_examples(database, user_id)
     parsed_documents = []
     for document in documents:
         try:
@@ -121,8 +124,9 @@ def refresh_article_contexts(
                 )
             )
             for exact, occurrence in collected[:CONTEXT_CANDIDATES_PER_DOCUMENT]:
-                sentence_key = " ".join(occurrence.sentence.casefold().split())
-                if sentence_key in known_sentences:
+                key = source_example_key(occurrence.target, occurrence.sentence)
+                sentence_key = key[1]
+                if sentence_key in known_sentences or key in dismissed:
                     continue
                 if not _article_context_is_readable(occurrence.sentence):
                     continue
@@ -230,6 +234,10 @@ def remove_article_contexts_for_document(
         ]
         if retained == contexts:
             continue
+        kept_examples = {source_example_key(item["target"], item["sentence"]) for item in retained}
+        removed = [item for item in contexts if item not in retained
+                   and source_example_key(item["target"], item["sentence"]) not in kept_examples]
+        record_site_deletion(database, user_id, card["id"], removed)
         database.execute(
             """UPDATE cards SET contexts_json = ?, csv_exported_at = NULL,
                apkg_exported_at = NULL, anki_synced_at = NULL

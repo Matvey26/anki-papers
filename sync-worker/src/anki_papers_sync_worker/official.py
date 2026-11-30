@@ -22,6 +22,7 @@ class AdapterResult:
 
 from .errors import AuthenticationError, PermanentSyncError, RetryableSyncError
 from .notes import NoteReconciler
+from .site_deletions import SiteDeletion, apply_site_deletions, verify_deletions
 
 
 def _merge_observations(*observations: list[dict]) -> list[dict]:
@@ -105,6 +106,8 @@ class OfficialAnkiAdapter(NoteReconciler):
         deck_id: int,
         cards: list[dict[str, Any]],
         known_links: list[dict[str, Any]] | None = None,
+        *,
+        deletions: list[SiteDeletion] | None = None,
     ) -> AdapterResult:
         collection = None
         try:
@@ -121,9 +124,10 @@ class OfficialAnkiAdapter(NoteReconciler):
                 remote, _, _ = self._reconcile(
                     collection, cards, add=False, deck_id=deck_id, known_links=confirmed
                 )
+                current_cards = apply_site_deletions(collection, deletions, cards, remote) if deletions else cards
                 confirmed = _merge_observations(confirmed, remote)
                 links, _, _, added = self._reconcile_and_add(
-                    collection, cards, deck_id, confirmed
+                    collection, current_cards, deck_id, confirmed
                 )
                 if not self._normal_or_download(collection, auth):
                     break
@@ -139,6 +143,8 @@ class OfficialAnkiAdapter(NoteReconciler):
             links = _merge_observations(
                 [link for link in confirmed if link.get("deleted_at")], final_links
             )
+            if deletions:
+                verify_deletions(collection, deletions, links, current_cards)
             status = collection.sync_status(auth)
             if status.required != status.NO_CHANGES:
                 collection.close()

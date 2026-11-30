@@ -27,7 +27,7 @@ def _card_sides(card: dict[str, Any], direction: str) -> tuple[str, str]:
     return front, f"<b>{html.escape(card['target'])}</b>"
 
 
-def _semantic_sides(card: dict[str, Any], direction: str) -> tuple[str, str]:
+def rendered_contexts(card: dict[str, Any], direction: str) -> list[dict[str, str]]:
     contexts = [
         context
         for context in (card.get("contexts") or [])
@@ -56,6 +56,11 @@ def _semantic_sides(card: dict[str, Any], direction: str) -> tuple[str, str]:
             "answer": html.escape(target),
             "source": html.escape(str(context["source"])),
         })
+    return values
+
+
+def _semantic_sides(card: dict[str, Any], direction: str) -> tuple[str, str]:
+    values = rendered_contexts(card, direction)
     payload = html.escape(json.dumps(values, ensure_ascii=False), quote=True)
     side = "front" if direction == "meaning" else "recall"
     key = html.escape(str(card["id"]), quote=True)
