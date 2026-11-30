@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import io
+import sqlite3
 import threading
 import time
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +38,20 @@ from articles_to_anki.web.auth import login_required, require_csrf
 from articles_to_anki.web.uploads import owned_document
 
 
+def _record_article_open(database_path: Path, document_id: str, user_id: int) -> None:
+    # Reading the PDF should never wait for the optional library sort timestamp.
+    # The progress POST also records last_opened_at once the viewer renders.
+    with closing(sqlite3.connect(database_path, timeout=0, isolation_level=None)) as db:
+        try:
+            db.execute(
+                "UPDATE documents SET last_opened_at=? WHERE id=? AND user_id=?",
+                (now(), document_id, user_id),
+            )
+        except sqlite3.OperationalError as exc:
+            if (getattr(exc, "sqlite_errorcode", 0) & 0xFF) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise
+
+
 def register(app: Flask) -> None:
     @app.get("/article/<document_id>")
     @login_required
@@ -46,17 +62,31 @@ def register(app: Flask) -> None:
             max(requested_page if requested_page is not None else document["last_page"] or 1, 1),
             max(1, document["page_count"]),
         )
-        get_database().execute(
-            """UPDATE documents SET last_opened_at = ?
-               WHERE id = ? AND user_id = ?""",
-            (now(), document["id"], session["user_id"]),
-        )
-        get_database().commit()
+        _record_article_open(app.config["DATABASE"], document["id"], session["user_id"])
         return render_template(
             "reader.html",
             document=document,
+            display_title=document["title"] or document["name"],
             page_number=page_number,
         )
+
+    @app.post("/article/<document_id>/rename")
+    @login_required
+    def rename_article(document_id: str) -> Response:
+        require_csrf()
+        document = owned_document(document_id, "pdf")
+        title = request.form.get("name", "").strip()
+        if not title or len(title) > 255 or any(ord(char) < 32 or ord(char) == 127 for char in title):
+            flash("Введите название в одну строку длиной от 1 до 255 символов.", "error")
+        else:
+            database = get_database()
+            database.execute(
+                "UPDATE documents SET title=? WHERE id=? AND user_id=?",
+                (title, document["id"], session["user_id"]),
+            )
+            database.commit()
+            flash("Название статьи сохранено.", "success")
+        return redirect(url_for("dashboard"))
 
     @app.get("/api/quick-translation")
     @login_required

@@ -67,8 +67,16 @@ def load_or_extract_document_text(
     parsed = extract_document_text(pdf_path)
     cached_path = document_text_cache_path(document)
     write_document_text_cache(cached_path, parsed)
-    database.execute(
+    # A cache miss can precede many PDF parses and network calls. Publish its
+    # pointer immediately, without committing unrelated work owned by a caller.
+    own_transaction = not database.in_transaction
+    registered = database.execute(
         "UPDATE documents SET text_path = ? WHERE id = ? AND user_id = ?",
         (str(cached_path), document["id"], document["user_id"]),
     )
+    if own_transaction:
+        database.commit()
+    if not registered.rowcount:
+        # Deletion may have finished while this PDF was being parsed.
+        cached_path.unlink(missing_ok=True)
     return parsed

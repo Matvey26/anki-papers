@@ -34,6 +34,7 @@ def init_database(app: Flask) -> None:
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 kind TEXT NOT NULL CHECK(kind IN ('pdf', 'apkg')),
                 name TEXT NOT NULL,
+                title TEXT,
                 stored_path TEXT NOT NULL,
                 text_path TEXT,
                page_count INTEGER NOT NULL DEFAULT 0,
@@ -245,6 +246,7 @@ def init_database(app: Flask) -> None:
         if "read_at" not in document_columns:
             connection.execute("ALTER TABLE documents ADD COLUMN read_at TEXT")
         document_migrations = {
+            "title": "TEXT",
             "text_path": "TEXT",
             "last_page": "INTEGER",
             "last_opened_at": "TEXT",

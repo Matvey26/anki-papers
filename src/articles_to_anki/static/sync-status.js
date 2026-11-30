@@ -3,7 +3,8 @@ const liveSyncStatus = document.querySelector("[data-sync-auto-refresh]");
 if (liveSyncStatus) {
   window.setTimeout(function refreshWhenIdle() {
     const file = document.querySelector("#pdf-file");
-    if (document.visibilityState !== "visible" || (file && (file.files.length || file === document.activeElement || !document.hasFocus()))) {
+    const selectingFile = file && (file.files.length || file === document.activeElement || !document.hasFocus());
+    if (document.visibilityState !== "visible" || selectingFile || document.querySelector("dialog[open]")) {
       window.setTimeout(refreshWhenIdle, 4000);
       return;
     }

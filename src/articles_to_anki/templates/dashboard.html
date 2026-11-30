@@ -28,7 +28,7 @@
         <div class="article-row {{ 'is-read' if document['read_at'] else '' }}">
           <a class="article-open" href="{{ url_for('article', document_id=document['id']) }}">
             <span class="article-title">
-              <strong>{{ document['name'] }}</strong>
+              <strong>{{ document['display_title'] }}</strong>
               <small>{{ document['page_count'] }} стр. · {{ (document['size'] / 1024 / 1024)|round(1) }} МБ · {{ word_count_label(document['highlight_count']) }}{% if document['read_at'] %} · Прочитано{% endif %}</small>
               {% if not document['read_at'] and document['last_opened_at'] %}
                 {% set progress = ((document['last_page'] or 1) / document['page_count'] * 100)|round|int %}
@@ -39,11 +39,15 @@
               {% endif %}
             </span>
           </a>
+          <button class="link-button article-rename" type="button" aria-haspopup="dialog"
+                  aria-label="Переименовать статью «{{ document['display_title'] }}»"
+                  data-rename-url="{{ url_for('rename_article', document_id=document['id']) }}"
+                  data-document-name="{{ document['display_title'] }}">Переименовать</button>
           <div class="article-icon-actions">
             <a class="round-icon-button" href="{{ url_for('highlighted_pdf', document_id=document['id']) }}" aria-label="Скачать PDF с хайлайтами" title="Скачать PDF с хайлайтами">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m0 0 4-4m-4 4-4-4M5 18v2h14v-2"/></svg>
             </a>
-            <button class="round-icon-button danger delete-article-trigger" type="button" data-delete-url="{{ url_for('delete_article', document_id=document['id']) }}" data-document-name="{{ document['name'] }}" aria-label="Удалить статью" title="Удалить статью">
+            <button class="round-icon-button danger delete-article-trigger" type="button" data-delete-url="{{ url_for('delete_article', document_id=document['id']) }}" data-document-name="{{ document['display_title'] }}" aria-label="Удалить статью" title="Удалить статью">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>
             </button>
           </div>
@@ -80,6 +84,19 @@
     <div class="empty">Выделите слово прямо в PDF.</div>
   {% endif %}
 </section>
+
+<dialog id="rename-article-dialog" class="confirm-dialog" aria-labelledby="rename-article-heading">
+  <form class="confirm-dialog-content" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <h2 id="rename-article-heading">Переименовать статью</h2>
+    <label for="article-name">Название статьи</label>
+    <input id="article-name" name="name" type="text" maxlength="255" required pattern=".*\S.*" autofocus>
+    <div class="confirm-dialog-actions">
+      <button class="secondary" type="button" data-rename-cancel>Отмена</button>
+      <button class="primary" type="submit">Сохранить</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="delete-article-dialog" class="confirm-dialog">
   <div class="confirm-dialog-content">

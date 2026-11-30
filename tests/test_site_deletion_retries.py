@@ -42,3 +42,26 @@ def test_worker_restart_requeues_interrupted_deletion_and_respects_live_worker(t
             assert db.execute('SELECT state FROM sync_jobs').fetchone()[0] == 'running'
         worker.startup_cleanup()
         assert db.execute('SELECT reason,state FROM sync_jobs').fetchone()[:] == ('highlight_deleted','queued')
+
+
+def test_busy_writer_defers_worker_poll_until_next_tick(tmp_path, monkeypatch):
+    from test_sync_worker import FakeAdapter
+
+    make_connected_web_state(tmp_path)
+    path = tmp_path / 'app.sqlite3'
+    worker = SyncWorker(path, tmp_path, keys={1: KEY}, adapter=FakeAdapter())
+    open_db = worker.connect_database
+
+    def open_without_wait():
+        db = open_db()
+        db.execute('PRAGMA busy_timeout=0')
+        return db
+
+    monkeypatch.setattr(worker, 'connect_database', open_without_wait)
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute('BEGIN IMMEDIATE')
+        assert worker.run_once() is False
+        assert writer.execute('SELECT state FROM sync_jobs').fetchone()[0] == 'queued'
+        writer.rollback()
+        assert worker.run_once() is True
+        assert writer.execute('SELECT state FROM sync_jobs').fetchone()[0] == 'succeeded'

@@ -5,6 +5,20 @@ const deleteConfirm = document.querySelector("[data-delete-confirm]");
 const deleteCancel = document.querySelector("[data-delete-cancel]");
 let deleteTimer = null;
 
+const renameDialog = document.querySelector("#rename-article-dialog");
+const renameForm = renameDialog.querySelector("form");
+const articleName = renameForm.elements.name;
+
+for (const trigger of document.querySelectorAll("[data-rename-url]")) {
+  trigger.addEventListener("click", () => {
+    renameForm.action = trigger.dataset.renameUrl;
+    articleName.value = trigger.dataset.documentName;
+    renameDialog.showModal();
+    articleName.select();
+  });
+}
+renameDialog.querySelector("[data-rename-cancel]").addEventListener("click", () => renameDialog.close());
+
 function stopDeleteTimer() {
   window.clearInterval(deleteTimer);
   deleteTimer = null;

@@ -29,7 +29,7 @@ def register(app: Flask) -> None:
         user_id = session["user_id"]
         db = get_database()
         documents = db.execute(
-            """SELECT documents.*,
+            """SELECT documents.*, COALESCE(title, name) AS display_title,
                       (SELECT COUNT(*) FROM highlights
                        WHERE highlights.document_id = documents.id
                          AND highlights.user_id = documents.user_id) AS highlight_count
@@ -39,7 +39,7 @@ def register(app: Flask) -> None:
             (user_id,),
         ).fetchall()
         cards = db.execute(
-            """SELECT cards.*, documents.name AS document_name
+            """SELECT cards.*, COALESCE(documents.title, documents.name) AS document_name
                FROM cards JOIN documents ON documents.id = cards.document_id
                WHERE cards.user_id = ? ORDER BY cards.created_at DESC""",
             (user_id,),

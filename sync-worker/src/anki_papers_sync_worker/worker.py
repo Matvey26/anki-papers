@@ -83,8 +83,16 @@ class SyncWorker(SyncState):
 
     def run_once(self) -> bool:
         with closing(self.connect_database()) as database, database:
-            self.heartbeat(database)
-            job = self._claim_job(database)
+            try:
+                self.heartbeat(database)
+                job = self._claim_job(database)
+            except sqlite3.OperationalError as exc:
+                # Another writer can hold SQLite during this poll. No job was
+                # started, so leave the queue intact and poll again.
+                if (getattr(exc, "sqlite_errorcode", 0) & 0xFF) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                    raise
+                database.rollback()
+                return False
             if job is None:
                 return False
             try:

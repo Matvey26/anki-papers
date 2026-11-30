@@ -84,7 +84,7 @@ def refresh_article_contexts(
     api_key = os.environ.get("OPENROUTER_API_KEY", "")
     model = os.environ.get("OPENROUTER_SEMANTIC_MODEL", DEFAULT_SEMANTIC_MODEL)
     word_indexes: dict[str, DocumentWordIndex] = {}
-    changed: set[str] = set()
+    proposals = []
     for card in cards:
         contexts = [
             item
@@ -196,8 +196,38 @@ def refresh_article_contexts(
                 )
                 approved = None
         selected = _select_article_context_candidates(candidates, approved)
+        if retained + selected != contexts:
+            proposals.append((card, retained, selected))
+
+    return _apply_mined_contexts(database, user_id, {doc["id"] for doc in documents}, proposals)
+
+
+def _apply_mined_contexts(
+    database: sqlite3.Connection,
+    user_id: int,
+    scanned_document_ids: set[str],
+    proposals: list[tuple[sqlite3.Row, list[dict], list[dict]]],
+) -> set[str]:
+    """Apply the finished analyses and the caller's sync job in one short transaction."""
+    changed: set[str] = set()
+    if not proposals:
+        return changed
+    if not database.in_transaction:
+        database.execute("BEGIN IMMEDIATE")
+    live_documents = {row[0] for row in database.execute(
+        "SELECT id FROM documents WHERE user_id = ? AND kind = 'pdf'", (user_id,),
+    )}
+    if live_documents - scanned_document_ids:
+        # The new upload schedules a refresh over the larger library. A stale
+        # subset must not win the compare-and-set against that refresh.
+        return changed
+    dismissed = dismissed_examples(database, user_id)
+    for card, retained, selected in proposals:
+        # A reader may remove the suggested source or its article during approval.
+        selected = [item for item in selected if item["document_id"] in live_documents
+                    and source_example_key(item["target"], item["sentence"]) not in dismissed]
         updated = retained + selected
-        if updated == contexts:
+        if updated == json.loads(card["contexts_json"] or "[]"):
             continue
         wrote = database.execute(
             """UPDATE cards SET contexts_json = ?, csv_exported_at = NULL,

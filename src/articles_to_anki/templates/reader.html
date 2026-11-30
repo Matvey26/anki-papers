@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ document['name'] }} — Anki Papers{% endblock %}
+{% block title %}{{ display_title }} — Anki Papers{% endblock %}
 {% block body_class %}pdf-body{% endblock %}
 {% block chrome %}{% endblock %}
 {% block page_class %}reader-page{% endblock %}
@@ -19,7 +19,7 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <a class="viewer-back" href="{{ url_for('dashboard') }}" aria-label="Вернуться в библиотеку">← Библиотека</a>
   <div id="pdf-status" class="pdf-status">Открываем PDF…</div>
-  <div id="pdf-viewer" class="pdf-viewer" aria-label="{{ document['name'] }}"></div>
+  <div id="pdf-viewer" class="pdf-viewer" aria-label="{{ display_title }}"></div>
   <section id="reader-completion" class="reader-completion" aria-label="Статус прочтения">
     <p>Последняя страница</p>
     <h1>Прочитано</h1>
