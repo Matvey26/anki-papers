@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import sqlite3
+import time
 from pathlib import Path
 
 from support_rebuild import (
@@ -16,8 +17,6 @@ from support_rebuild import (
 )
 from support_rebuild_fixtures import _rebuild_download
 from support_webapp import csrf, identify, install_fake_enrichment, make_app, pdf_bytes
-
-import articles_to_anki.rebuild as ref_rebuild
 
 
 def test_rebuild_carries_schedule_from_selected_ankiweb_deck(tmp_path: Path, monkeypatch) -> None:
@@ -114,10 +113,9 @@ def test_rebuild_rejects_deck_outside_account(tmp_path: Path, monkeypatch) -> No
 
 def test_rebuild_fresh_without_old_deck_is_deterministic(tmp_path: Path, monkeypatch) -> None:
     install_fake_enrichment(monkeypatch)
-    monkeypatch.setattr(
-        ref_rebuild, "_deck_name",
-        lambda value: "Anki Papers (пересборка) 2026-01-01 00:00",
-    )
+    # The deck name and Anki modification timestamps are inputs to the archive.
+    build_time = time.time()
+    monkeypatch.setattr(time, "time", lambda: build_time)
     app = make_app(tmp_path, REBUILD_INLINE=True)
     client = app.test_client()
     response = identify(client)
