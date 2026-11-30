@@ -7,6 +7,7 @@ from collections import defaultdict
 
 from articles_to_anki.cards.text import normalize_target, now, source_example_key
 from articles_to_anki.storage.anki_deletions import record_site_deletion
+from articles_to_anki.storage.card_review_queue import enqueue_card_review
 
 
 def _example_key(item) -> tuple[str, str]:
@@ -79,6 +80,8 @@ def _retain_card(db, card, removed, remaining) -> None:
              json.dumps(retained, ensure_ascii=False), json.dumps(list(exclusions.values()), ensure_ascii=False),
              cid, uid),
         )
+        if retained != contexts:
+            enqueue_card_review(db, cid)
     else:
         db.execute(
             """UPDATE cards SET document_id=?, target=?, target_normalized=?, sentence=?, page=?,

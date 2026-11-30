@@ -1,14 +1,18 @@
 [Unit]
-Description=Review changed Anki Papers card examples
+Description=Process queued Anki Papers card reviews
 Wants=network-online.target
-After=network-online.target
+After=network-online.target anki-papers-web.service
 
 [Service]
-Type=oneshot
-User=__USER__
+Type=simple
 WorkingDirectory=__APP_DIR__
 EnvironmentFile=__APP_DIR__/.env
 ExecStart=__APP_DIR__/.venv/bin/python -m articles_to_anki.jobs.card_review --data-dir __APP_DIR__/data
+Restart=always
+RestartSec=3
 UMask=0077
 PrivateTmp=true
 NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

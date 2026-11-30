@@ -54,7 +54,9 @@ def test_highlight_deletion_snapshots_before_cascade_and_wakes_worker(tmp_path, 
     with db:
         enqueue_sync_job(db, 1, "rebuild_import", delay_seconds=0)
         enqueue_sync_job(db, 1, "card_saved", delay_seconds=30)
+        db.execute("DELETE FROM card_review_queue")
     delete(client, docs[0], marks[0])
+    assert [row[0] for row in db.execute("SELECT card_id FROM card_review_queue")] == [cid]
     first = db.execute("SELECT * FROM anki_site_deletions").fetchone()
     assert (first["site_card_id"], first["account_key"], first["delete_card"]) == (cid, "active", 0)
     contexts = json.loads(first["removed_contexts_json"])
@@ -72,6 +74,7 @@ def test_highlight_deletion_snapshots_before_cascade_and_wakes_worker(tmp_path, 
     response = client.post(f"/article/{docs[1]}/delete", data={"csrf_token": token})
     assert response.status_code == 302
     assert db.execute("SELECT count(*) FROM cards").fetchone()[0] == 0
+    assert db.execute("SELECT count(*) FROM card_review_queue").fetchone()[0] == 0
     assert db.execute("SELECT count(*) FROM anki_sync_history").fetchone()[0] == 0
     events = db.execute("SELECT * FROM anki_site_deletions ORDER BY id").fetchall()
     assert len(events) == 2

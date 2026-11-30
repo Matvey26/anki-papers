@@ -104,7 +104,7 @@
 
 Деплой идёт автоматически по пушу в `main` (workflow `.github/workflows/deploy.yml`:
 тесты → копирование кода и `.env` → systemd-сервисы `anki-papers-web`,
-`anki-papers-sync-worker`, caddy). После пуша проверяй `gh run list` и
+`anki-papers-sync-worker`, `anki-papers-card-review`, caddy). После пуша проверяй `gh run list` и
 `https://<server>/health`, `/health/worker`. Локально в `data/` лежат `app.sqlite3`,
 `uploads/`, `anki_mirrors/*.enc` (зашифрованные зеркала коллекций AnkiWeb) —
 это прод-данные, не трогать.

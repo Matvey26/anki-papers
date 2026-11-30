@@ -77,12 +77,16 @@ def test_uploaded_articles_add_meaning_only_context_without_highlight(
         card = database.execute("SELECT * FROM cards WHERE id = 'trail-card'").fetchone()
         contexts = json.loads(card["contexts_json"])
         assert changed == {"trail-card"}
+        assert [row[0] for row in database.execute("SELECT card_id FROM card_review_queue")] == ["trail-card"]
+        with database:
+            database.execute("DELETE FROM card_review_queue")
         assert database.execute("SELECT COUNT(*) FROM highlights").fetchone()[0] == 0
         assert contexts[-1]["source"] == "article_context"
         assert contexts[-1]["directions"] == ["meaning"]
         assert "considerably trail behind" in contexts[-1]["sentence"]
 
         assert ref_cards_article_contexts.refresh_article_contexts(database, 1) == set()
+        assert database.execute("SELECT COUNT(*) FROM card_review_queue").fetchone()[0] == 0
         assert parse_calls == 1
         text_path = database.execute(
             "SELECT text_path FROM documents WHERE id = ?", (document_id,)
@@ -103,6 +107,10 @@ def test_uploaded_articles_add_meaning_only_context_without_highlight(
         rows = ref_cards_rendering.semantic_card_rows(card)
         assert "considerably &lt;b&gt;trail behind" in rows[0]["Front"]
         assert "considerably &lt;b&gt;trail behind" not in rows[1]["Front"]
+        assert ref_cards_article_contexts.remove_article_contexts_for_document(database, 1, document_id) == {"trail-card"}
+        assert [row[0] for row in database.execute("SELECT card_id FROM card_review_queue")] == ["trail-card"]
+        database.rollback()
+        assert database.execute("SELECT COUNT(*) FROM card_review_queue").fetchone()[0] == 0
 
 
 def test_refresh_article_contexts_uses_llm_approval_for_variants(

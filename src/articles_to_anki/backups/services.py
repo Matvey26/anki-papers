@@ -5,7 +5,7 @@ import signal
 import subprocess
 from contextlib import contextmanager
 
-WRITERS = ("anki-papers-web.service", "anki-papers-sync-worker.service")
+WRITERS = ("anki-papers-web.service", "anki-papers-sync-worker.service", "anki-papers-card-review.service")
 
 
 @contextmanager

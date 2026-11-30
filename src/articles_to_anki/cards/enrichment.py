@@ -22,6 +22,7 @@ from articles_to_anki.cards.reuse import ready_or_reuse
 from articles_to_anki.cards.text import normalize_selected_text, normalize_target, now, source_example_key
 from articles_to_anki.documents.highlights import discard_pending_highlight
 from articles_to_anki.enrichment.prompts import DEFAULT_SEMANTIC_MODEL
+from articles_to_anki.storage.card_review_queue import enqueue_card_review
 from articles_to_anki.sync_queue import enqueue_sync_job
 
 
@@ -101,6 +102,7 @@ def enrich_highlight_row(
             (selected_candidate.cluster_id, user_id),
         ).fetchone()
 
+    added_context = existing is None
     if existing is not None:
         contexts = json.loads(existing["contexts_json"] or "[]")
         source_key = source_example_key(row["target"], row["sentence"])
@@ -115,6 +117,7 @@ def enrich_highlight_row(
             # An archived or mined passage now belongs to a real reader selection.
             contexts = [item for item in contexts if item not in same_passage]
             contexts.append(source_context)
+            added_context = True
         card_translations = json.loads(existing["translations_json"])
         if not existing["sense_explanation_ru"]:
             card_translations = merge_semantic_translations(card_translations, analysis.translations_ru)
@@ -150,6 +153,8 @@ def enrich_highlight_row(
         existing = database.execute("SELECT * FROM cards WHERE id = ?", (card_id,)).fetchone()
     if existing is None:
         raise RuntimeError("Semantic card disappeared during enrichment")
+    if added_context:
+        enqueue_card_review(database, existing["id"])
     database.execute(
         """INSERT OR IGNORE INTO card_highlights (card_id, highlight_id)
            VALUES (?, ?)""",

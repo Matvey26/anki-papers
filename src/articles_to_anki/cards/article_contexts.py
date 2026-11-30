@@ -16,8 +16,10 @@ from articles_to_anki.cards.context_selection import (
     _select_article_context_candidates,
 )
 from articles_to_anki.cards.llm_cache import _llm_cache_dir, context_approval_cached
+from articles_to_anki.cards.review import evidence_hash
 from articles_to_anki.cards.text import source_example_key
 from articles_to_anki.storage.anki_deletions import dismissed_examples, record_site_deletion
+from articles_to_anki.storage.card_review_queue import enqueue_card_review
 from articles_to_anki.constants import (
     ARTICLE_CONTEXT_LIMIT,
     CONTEXT_APPROVAL_CANDIDATE_LIMIT,
@@ -211,6 +213,37 @@ def refresh_article_contexts(
     return _apply_mined_contexts(database, user_id, {doc["id"] for doc in documents}, proposals)
 
 
+def _merge_after_review(scanned, current, selected):
+    """Append new proposals if the only intervening change was a completed review."""
+    if (current["review_status"] != "ready" or current["reviewed_evidence"] == scanned["reviewed_evidence"]
+            or current["reviewed_evidence"] != evidence_hash(current)):
+        return None
+    if any(scanned[key] != current[key] for key in ("document_id", "target", "lemma", "part_of_speech", "sense_definition_en")):
+        return None
+    kept = json.loads(current["contexts_json"])
+    previous = json.loads(scanned["contexts_json"])
+    excluded = {source_example_key(item["target"], item["sentence"])
+                for item in json.loads(current["review_exclusions_json"] or "[]")}
+
+    def origin(item):
+        return {key: value for key, value in item.items()
+                if key not in {"translations", "replacement", "reviewed", "pending_review"}}
+
+    expected = [origin(item) for item in previous if item["source"] != "article_context"
+                or source_example_key(item["target"], item["sentence"]) not in excluded]
+    if expected != [origin(item) for item in kept]:
+        return None
+    old_ids = {item["id"] for item in previous}
+    known_sentences = {source_example_key(item["target"], item["sentence"])[1] for item in kept}
+    fresh = []
+    for item in selected:
+        key = source_example_key(item["target"], item["sentence"])
+        if item.get("pending_review") and item["id"] not in old_ids and key not in excluded and key[1] not in known_sentences:
+            fresh.append(item)
+    published = [item for item in kept if item["source"] == "article_context"]
+    return kept + _select_article_context_candidates(fresh, {item["id"] for item in fresh}, published=published)
+
+
 def _apply_mined_contexts(
     database: sqlite3.Connection,
     user_id: int,
@@ -235,16 +268,23 @@ def _apply_mined_contexts(
         # A reader may remove the suggested source or its article during approval.
         selected = [item for item in selected if item["document_id"] in live_documents
                     and source_example_key(item["target"], item["sentence"]) not in dismissed]
+        current = database.execute("SELECT * FROM cards WHERE id=? AND user_id=? AND semantic_version=1",
+                                   (card["id"], user_id)).fetchone()
+        if current is None:
+            continue
         updated = retained + selected
-        if updated == json.loads(card["contexts_json"] or "[]"):
+        if card["contexts_json"] != current["contexts_json"]:
+            updated = _merge_after_review(card, current, selected)
+        if updated is None or updated == json.loads(current["contexts_json"] or "[]"):
             continue
         wrote = database.execute(
             """UPDATE cards SET contexts_json = ?, csv_exported_at = NULL,
                apkg_exported_at = NULL, anki_synced_at = NULL
                WHERE id = ? AND user_id = ? AND contexts_json IS ?""",
-            (json.dumps(updated, ensure_ascii=False), card["id"], user_id, card["contexts_json"]),
+            (json.dumps(updated, ensure_ascii=False), card["id"], user_id, current["contexts_json"]),
         )
         if wrote.rowcount:
+            enqueue_card_review(database, card["id"])
             changed.add(str(card["id"]))
     return changed
 
@@ -283,5 +323,6 @@ def remove_article_contexts_for_document(
                WHERE id = ? AND user_id = ?""",
             (json.dumps(retained, ensure_ascii=False), card["id"], user_id),
         )
+        enqueue_card_review(database, card["id"])
         changed.add(str(card["id"]))
     return changed

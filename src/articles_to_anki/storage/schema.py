@@ -7,6 +7,7 @@ from flask import Flask
 
 from articles_to_anki.cards.text import now
 from articles_to_anki.storage.anki_history import migrate_anki_history
+from articles_to_anki.storage.card_review_queue import initialize_review_queue
 from articles_to_anki.storage.migrations import (
     migrate_cards_to_contexts,
     purge_llm_generated_contexts,
@@ -321,6 +322,7 @@ def init_database(app: Flask) -> None:
         migrate_anki_history(connection, app.config.get("ANKI_CREDENTIAL_KEYS", {}))
         purge_llm_generated_contexts(connection)
         synchronize_card_highlights_by_context(connection)
+        initialize_review_queue(connection)
         connection.execute("PRAGMA optimize")
         connection.commit()
     finally:

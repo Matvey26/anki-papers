@@ -45,11 +45,14 @@ def test_reader_uses_imported_mark_with_shifted_bounds_and_reimport_keeps_links(
     with sqlite3.connect(app.config["DATABASE"]) as db:
         document, uid = db.execute("SELECT id, user_id FROM documents").fetchone()
         link = db.execute("SELECT card_id, highlight_id FROM card_highlights").fetchone()
+        assert db.execute("SELECT card_id FROM card_review_queue").fetchall() == [(link[0],)]
+        db.execute("DELETE FROM card_review_queue")
     assert mark(client, document, 2) == link[1]
     processing.process_document_highlights(app, document, uid)
     with sqlite3.connect(app.config["DATABASE"]) as db:
         assert db.execute("SELECT card_id, highlight_id FROM card_highlights").fetchall() == [link]
         assert db.execute("SELECT id FROM cards").fetchall() == [(link[0],)]
+        assert db.execute("SELECT COUNT(*) FROM card_review_queue").fetchone()[0] == 0
 
 
 @pytest.mark.parametrize("legacy", [False, True])

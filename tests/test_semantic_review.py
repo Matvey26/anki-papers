@@ -9,6 +9,7 @@ from articles_to_anki.cards.review import apply_review, evidence_hash, review_ev
 from articles_to_anki.enrichment.review import SenseReview
 from articles_to_anki.extract import DocumentText
 from articles_to_anki.jobs.card_review import review_changed_cards
+from articles_to_anki.storage.card_review_queue import enqueue_card_review
 from test_webapp_highlight_deletions import profile
 from test_webapp_highlight_identity import mark
 
@@ -29,6 +30,7 @@ def add_example(db, cid, item):
     contexts = json.loads(current(db, cid)["contexts_json"])
     with db:
         db.execute("UPDATE cards SET contexts_json=? WHERE id=?", (json.dumps([*contexts, item]), cid))
+        enqueue_card_review(db, cid)
 
 
 def test_review_checks_all_contexts_preserves_identity_and_dismisses_unrelated_mining(tmp_path, monkeypatch):
@@ -67,7 +69,7 @@ def test_review_checks_all_contexts_preserves_identity_and_dismisses_unrelated_m
     db.close()
 
 
-def test_daily_review_skips_unchanged_and_preserves_reviewed_examples_on_conflict(tmp_path, monkeypatch):
+def test_event_review_skips_unchanged_and_preserves_reviewed_examples_on_conflict(tmp_path, monkeypatch):
     db, _, _, docs, _, cid = profile(tmp_path, monkeypatch)
     mined = {"id": "mined", "target": "robust", "sentence": "The model tolerates failures with robust replication.",
              "document_id": docs[0], "source": "article_context", "pending_review": True}
@@ -84,7 +86,7 @@ def test_daily_review_skips_unchanged_and_preserves_reviewed_examples_on_conflic
         return review_changed_cards(db, model="mock", api_key="mock", reviewer=reviewer)
 
     assert run() == {"ready": 1}
-    assert run() == {"unchanged": 1}
+    assert run() == {}
     assert len(calls) == 1 and calls[0][1] is None
     add_example(db, cid, {**mined, "id": "extra", "sentence": "A robust classifier handles outliers well."})
     before = current(db, cid)
@@ -93,18 +95,22 @@ def test_daily_review_skips_unchanged_and_preserves_reviewed_examples_on_conflic
     assert protected["contexts_json"] == before["contexts_json"]
     assert protected["sense_explanation_ru"] == before["sense_explanation_ru"]
     assert protected["review_status"] == "mixed" and protected["review_reason"]
-    assert run() == {"unchanged": 1}
+    assert run() == {}
     assert calls[-1][1]["explanation_ru"] == before["sense_explanation_ru"]
     assert all(item.get("reviewed") for item in calls[-1][0] if item["id"] != "extra")
     db.close()
 
 
-def test_daily_review_does_not_overwrite_concurrent_source_edits_or_record_failed_attempt(tmp_path, monkeypatch):
+def test_event_review_does_not_overwrite_concurrent_source_edits_or_record_failed_attempt(tmp_path, monkeypatch):
     db, _, _, _, _, cid = profile(tmp_path, monkeypatch)
     def fail(*args, **kwargs):
         raise OSError("unreachable")
     assert review_changed_cards(db, model="mock", api_key="mock", reviewer=fail) == {"failed": 1}
     assert current(db, cid)["reviewed_evidence"] is None
+
+    assert review_changed_cards(db, model="mock", api_key="mock", reviewer=fail) == {}
+    with db:
+        db.execute("UPDATE card_review_queue SET available_at=0 WHERE card_id=?", (cid,))
 
     def racer(_word, evidence, **_kwargs):
         with sqlite3.connect(tmp_path / "app.sqlite3", timeout=0) as other:
@@ -114,6 +120,10 @@ def test_daily_review_does_not_overwrite_concurrent_source_edits_or_record_faile
         return answer(evidence)
     assert review_changed_cards(db, model="mock", api_key="mock", reviewer=racer) == {"stale": 1}
     assert current(db, cid)["reviewed_evidence"] is None
+    assert review_changed_cards(
+        db, model="mock", api_key="mock", reviewer=lambda word, evidence, **kwargs: answer(evidence)
+    ) == {"ready": 1}
+    assert current(db, cid)["reviewed_evidence"] == evidence_hash(current(db, cid))
     db.close()
 
 
