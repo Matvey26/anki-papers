@@ -25,9 +25,16 @@ from articles_to_anki.models import (
 )
 
 
-def test_default_deepseek_payload_disables_reasoning() -> None:
-    assert ref_enrichment_prompts.DEFAULT_MODEL == "deepseek/deepseek-v4-flash-0731:nitro"
+def test_default_models_use_price_routing() -> None:
+    assert ref_enrichment_prompts.DEFAULT_MODEL == "deepseek/deepseek-v4-flash-0731:floor"
     assert ref_enrichment_prompts.DEFAULT_SEMANTIC_MODEL == ref_enrichment_prompts.DEFAULT_MODEL
+
+
+@pytest.mark.parametrize(("model", "expected_reasoning"), [
+    ("deepseek/deepseek-v4-flash-0731:floor", {"effort": "none"}),
+    ("z-ai/glm-5.3-flash:floor", {"effort": "low", "exclude": True}),
+])
+def test_translation_payload_uses_model_specific_reasoning(model, expected_reasoning) -> None:
     payload = build_openrouter_payload(
         [
             EnrichmentRequestItem(
@@ -36,9 +43,9 @@ def test_default_deepseek_payload_disables_reasoning() -> None:
                 sentence="The system retained the cached values.",
             )
         ],
-        ref_enrichment_prompts.DEFAULT_MODEL,
+        model,
     )
-    assert payload["reasoning"] == {"effort": "none"}
+    assert payload["reasoning"] == expected_reasoning
     assert payload["temperature"] == 0.2
     assert payload["provider"]["require_parameters"] is True
 
@@ -244,3 +251,26 @@ def test_approve_context_candidates_accepts_empty_candidate_list() -> None:
         )
         == set()
     )
+
+
+@pytest.mark.parametrize("field", ["translations_ru", "replacement_ru"])
+def test_new_highlight_retries_mixed_language_on_another_provider(monkeypatch, field):
+    answer = {
+        "cluster_id": "new_cluster", "leader": "persist", "part_of_speech": "verb",
+        "cluster_definition_en": "continue to exist", "translations_ru": ["сохраняться"],
+        "replacement_ru": "сохраняются",
+        "source_distractors": {"substitutes_en": [], "related_en": [], "valid_substitutes_en": [],
+                               "valid_related_en": []},
+    }
+    attempts = []
+
+    def request(payload, _api_key):
+        invalid = ["持续с"] if field == "translations_ru" else "持续с"
+        values = answer if attempts else {**answer, field: invalid}
+        attempts.append(payload)
+        return {"provider": "Baidu", "choices": [{"message": {"content": json.dumps(values)}}]}
+
+    monkeypatch.setattr(ref_enrichment_client, "_post_json", request)
+    result = analyse_cluster_assignment("persist", "persist", "The effects persist.", [], api_key="test-key")
+    assert result.replacement_ru == "сохраняются"
+    assert [item["provider"].get("ignore") for item in attempts] == [None, ["baidu"]]

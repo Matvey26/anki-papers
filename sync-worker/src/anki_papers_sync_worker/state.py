@@ -101,7 +101,10 @@ class SyncState:
                 "family_key": row["family_key"],
                 "part_of_speech": row["part_of_speech"],
                 "sense_definition_en": row["sense_definition_en"],
+                "sense_explanation_ru": row["sense_explanation_ru"] if "sense_explanation_ru" in row.keys() else None,
                 "contexts": json.loads(row["contexts_json"] or "[]"),
+                "review_exclusions": json.loads(row["review_exclusions_json"] or "[]")
+                if "review_exclusions_json" in row.keys() else [],
             }
             for row in rows
         ]

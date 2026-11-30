@@ -31,6 +31,7 @@ def purge_llm_generated_contexts(connection: sqlite3.Connection) -> None:
             if not (
                 isinstance(item, dict)
                 and item.get("source") == "llm_generated"
+                and not item.get("reviewed")
             )
         ]
         if len(retained) == len(contexts):

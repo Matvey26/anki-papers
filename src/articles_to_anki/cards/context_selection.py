@@ -102,11 +102,12 @@ def _article_context_candidate(
 def _select_article_context_candidates(
     candidates: list[dict[str, Any]],
     approved: set[str] | None,
+    *,
+    published: tuple | list = (),
 ) -> list[dict[str, Any]]:
     def order_key(item: dict[str, Any]) -> tuple[Any, ...]:
         if approved is not None:
             return (
-                item["id"] not in approved,
                 not item["exact"],
                 -(item["score"] or 0),
                 item["document_id"],
@@ -123,15 +124,20 @@ def _select_article_context_candidates(
 
     if approved is None:
         candidates = [item for item in candidates if item["score"] is not None]
+    else:
+        candidates = [item for item in candidates if item["id"] in approved]
     selected = []
     per_document: dict[str, int] = {}
+    for item in published:
+        doc = item["document_id"]
+        per_document[doc] = per_document.get(doc, 0) + 1
     for candidate in sorted(candidates, key=order_key):
+        if len(selected) + len(published) >= ARTICLE_CONTEXT_LIMIT:
+            break
         if per_document.get(candidate["document_id"], 0) >= 2:
             continue
         selected.append(candidate)
         per_document[candidate["document_id"]] = (
             per_document.get(candidate["document_id"], 0) + 1
         )
-        if len(selected) == ARTICLE_CONTEXT_LIMIT:
-            break
     return selected

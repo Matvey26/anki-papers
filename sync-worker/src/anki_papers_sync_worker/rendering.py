@@ -40,7 +40,7 @@ def rendered_contexts(card: dict[str, Any], direction: str) -> list[dict[str, st
     for context in contexts:
         target = str(context["target"])
         sentence = str(context["sentence"])
-        replacement = _compact_semantic_replacement(
+        replacement = str(context["replacement"]) if context.get("reviewed") else _compact_semantic_replacement(
             str(context["replacement"]),
             fallback=fallback_replacement,
             english_surface=target,
@@ -59,6 +59,12 @@ def rendered_contexts(card: dict[str, Any], direction: str) -> list[dict[str, st
     return values
 
 
+def reviewed_details(card: dict[str, Any]) -> str:
+    gloss = html.escape(str(card["translations"][0]))
+    explanation = html.escape(str(card["sense_explanation_ru"]))
+    return f'<div class="anki-papers-sense"><b>{gloss}</b><br>{explanation}</div>'
+
+
 def _semantic_sides(card: dict[str, Any], direction: str) -> tuple[str, str]:
     values = rendered_contexts(card, direction)
     payload = html.escape(json.dumps(values, ensure_ascii=False), quote=True)
@@ -71,6 +77,8 @@ def _semantic_sides(card: dict[str, Any], direction: str) -> tuple[str, str]:
             f"<br>{translations}<br><small>"
             f"{html.escape(str(card['sense_definition_en']))}</small>"
         )
+        if card.get("sense_explanation_ru"):
+            details = reviewed_details(card)
         return front, _semantic_back_html(payload, key, side, values[0], details)
     return front, _semantic_back_html(
         payload,
@@ -83,7 +91,7 @@ def _semantic_sides(card: dict[str, Any], direction: str) -> tuple[str, str]:
 
 def _semantic_context_enabled(context: dict[str, Any], direction: str) -> bool:
     directions = context.get("directions")
-    return not directions or direction in directions
+    return not context.get("pending_review") and (not directions or direction in directions)
 
 
 def _semantic_recall_distractors_html(context: dict[str, Any]) -> str:
@@ -151,7 +159,10 @@ def _semantic_back_html(
 
 
 def _replace_target(sentence: str, target: str, replacement: str, raw: bool = False) -> str:
-    match = re.search(re.escape(target), sentence, flags=re.IGNORECASE)
+    pattern = re.escape(target)
+    match = re.search(r"(?<!\w)" + pattern + r"(?!\w)", sentence, flags=re.I)
+    if match is None:
+        match = re.search(pattern, sentence, flags=re.I)
     if not match:
         return html.escape(sentence)
     selected = replacement if raw else f"<b>{replacement}</b>"

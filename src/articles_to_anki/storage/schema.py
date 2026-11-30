@@ -285,6 +285,11 @@ def init_database(app: Flask) -> None:
             "sense_definition_en": "TEXT",
             "contexts_json": "TEXT",
             "semantic_version": "INTEGER NOT NULL DEFAULT 0",
+            "sense_explanation_ru": "TEXT",
+            "reviewed_evidence": "TEXT",
+            "review_status": "TEXT",
+            "review_reason": "TEXT",
+            "review_exclusions_json": "TEXT NOT NULL DEFAULT '[]'",
         }
         for column, declaration in semantic_columns.items():
             if column not in card_columns:

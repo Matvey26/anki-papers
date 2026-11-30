@@ -9,7 +9,7 @@ from articles_to_anki.sync_queue import enqueue_sync_job
 
 def record_site_deletion(
     db: sqlite3.Connection, user_id: int, card_id: str, removed_contexts: list[dict],
-    *, delete_card: bool = False,
+    *, delete_card: bool = False, enqueue: bool = True,
 ) -> None:
     """Snapshot the active account's note identities before deleting their foreign keys."""
     account = db.execute(
@@ -37,7 +37,7 @@ def record_site_deletion(
         (user_id, scope, card_id, delete_card, json.dumps(removed_contexts, ensure_ascii=False),
          json.dumps(guids)),
     )
-    if account["selected_deck_id"] and account["state"] in {"connected", "syncing", "error"}:
+    if enqueue and account["selected_deck_id"] and account["state"] in {"connected", "syncing", "error"}:
         enqueue_sync_job(db, user_id, "highlight_deleted", delay_seconds=0)
 
 

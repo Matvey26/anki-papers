@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .language import is_russian_text
+
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -80,12 +82,16 @@ class EnrichedItem(StrictModel):
         normalized = [value.casefold() for value in stripped]
         if len(normalized) != len(set(normalized)):
             raise ValueError("Russian translations must be unique")
-        if any(
-            not value or not any(char in "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюя" for char in value)
-            for value in stripped
-        ):
-            raise ValueError("Russian translations must contain Cyrillic letters")
+        if not all(is_russian_text(value) for value in stripped):
+            raise ValueError("translations must be in Russian")
         return stripped
+
+    @field_validator("context_explanation_ru", "replacement_ru")
+    @classmethod
+    def russian_wording(cls, value: str) -> str:
+        if not is_russian_text(value):
+            raise ValueError("wording must be in Russian")
+        return value
 
     @field_validator("replacement_ru")
     @classmethod
@@ -194,6 +200,7 @@ class ClusterExample(StrictModel):
 class ClusterCandidate(StrictModel):
     cluster_id: str
     leader: str = Field(min_length=1, max_length=100)
+    sense_hint: str = ""
     examples: list[ClusterExample] = Field(min_length=1, max_length=5)
 
 
@@ -237,8 +244,8 @@ class ClusterAnalysis(StrictModel):
     @classmethod
     def russian_translations(cls, values: list[str]) -> list[str]:
         cleaned = [value.strip() for value in values]
-        if any(not any("а" <= char.casefold() <= "я" or char.casefold() == "ё" for char in value) for value in cleaned):
-            raise ValueError("translations must contain Cyrillic")
+        if not all(is_russian_text(value) for value in cleaned):
+            raise ValueError("translations must be in Russian")
         if len({value.casefold() for value in cleaned}) != len(cleaned):
             raise ValueError("translations must be unique")
         return cleaned
@@ -247,11 +254,8 @@ class ClusterAnalysis(StrictModel):
     @classmethod
     def russian_replacements(cls, value: str) -> str:
         cleaned = value.strip()
-        if not any(
-            "а" <= char.casefold() <= "я" or char.casefold() == "ё"
-            for char in cleaned
-        ):
-            raise ValueError("replacement must contain Cyrillic")
+        if not is_russian_text(cleaned):
+            raise ValueError("replacement must be in Russian")
         return cleaned
 
     @model_validator(mode="after")

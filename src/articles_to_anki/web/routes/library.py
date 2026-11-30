@@ -39,7 +39,8 @@ def register(app: Flask) -> None:
             (user_id,),
         ).fetchall()
         cards = db.execute(
-            """SELECT cards.*, COALESCE(documents.title, documents.name) AS document_name
+            """SELECT cards.*, json_extract(cards.translations_json, '$[0]') AS equivalent_ru,
+                      COALESCE(documents.title, documents.name) AS document_name
                FROM cards JOIN documents ON documents.id = cards.document_id
                WHERE cards.user_id = ? ORDER BY cards.created_at DESC""",
             (user_id,),

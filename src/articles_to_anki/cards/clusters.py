@@ -100,6 +100,7 @@ def find_cluster_candidates(
         ClusterCandidate(
             cluster_id=str(cluster_id),
             leader=leader,
+            sense_hint=cards_by_id[str(cluster_id)]["sense_explanation_ru"] or "",
             examples=cluster_examples(database, cards_by_id[str(cluster_id)]),
         )
         for leader, _score, cluster_id in matches

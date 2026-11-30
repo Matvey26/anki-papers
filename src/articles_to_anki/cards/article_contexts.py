@@ -19,6 +19,7 @@ from articles_to_anki.cards.llm_cache import _llm_cache_dir, context_approval_ca
 from articles_to_anki.cards.text import source_example_key
 from articles_to_anki.storage.anki_deletions import dismissed_examples, record_site_deletion
 from articles_to_anki.constants import (
+    ARTICLE_CONTEXT_LIMIT,
     CONTEXT_APPROVAL_CANDIDATE_LIMIT,
     CONTEXT_CANDIDATES_PER_DOCUMENT,
     LOGGER,
@@ -92,6 +93,11 @@ def refresh_article_contexts(
             if isinstance(item, dict)
         ]
         retained = [item for item in contexts if item.get("source") != "article_context"]
+        published = [item for item in contexts if item.get("source") == "article_context" and not item.get("pending_review")]
+        if len(published) >= ARTICLE_CONTEXT_LIMIT:
+            continue
+        excluded = {source_example_key(item["target"], item["sentence"])
+                    for item in json.loads(card["review_exclusions_json"] or "[]")}
         targets = {
             " ".join(str(value).casefold().split())
             for value in (
@@ -103,7 +109,7 @@ def refresh_article_contexts(
         }
         known_sentences = {
             " ".join(str(item.get("sentence") or "").casefold().split())
-            for item in retained
+            for item in retained + published
         }
         candidates: list[dict[str, Any]] = []
         for document, parsed in parsed_documents:
@@ -126,7 +132,7 @@ def refresh_article_contexts(
             for exact, occurrence in collected[:CONTEXT_CANDIDATES_PER_DOCUMENT]:
                 key = source_example_key(occurrence.target, occurrence.sentence)
                 sentence_key = key[1]
-                if sentence_key in known_sentences or key in dismissed:
+                if sentence_key in known_sentences or key in dismissed or key in excluded:
                     continue
                 if not _article_context_is_readable(occurrence.sentence):
                     continue
@@ -195,7 +201,10 @@ def refresh_article_contexts(
                     card["id"],
                 )
                 approved = None
-        selected = _select_article_context_candidates(candidates, approved)
+        selected = published + [
+            {**item, "replacement": "", "pending_review": True}
+            for item in _select_article_context_candidates(candidates, approved, published=published)
+        ]
         if retained + selected != contexts:
             proposals.append((card, retained, selected))
 

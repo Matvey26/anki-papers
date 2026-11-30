@@ -49,7 +49,7 @@ def semantic_card_rows(card: sqlite3.Row | dict, *, directions=("meaning", "reca
         for item in selected:
             target = str(item["target"])
             sentence = str(item["sentence"])
-            replacement = _compact_semantic_replacement(
+            replacement = str(item["replacement"]) if item.get("reviewed") else _compact_semantic_replacement(
                 str(item["replacement"]),
                 fallback=fallback_replacement,
                 english_surface=target,
@@ -71,7 +71,13 @@ def semantic_card_rows(card: sqlite3.Row | dict, *, directions=("meaning", "reca
     translations = "<br>".join(
         f"• {html.escape(value)}" for value in translations_values
     )
-    sense = html.escape(str(card["sense_definition_en"]))
+    explanation = card["sense_explanation_ru"] if "sense_explanation_ru" in card.keys() else None
+    if explanation:
+        gloss = html.escape(str(translations_values[0]))
+        meaning_details = f'<div class="anki-papers-sense"><b>{gloss}</b><br>{html.escape(explanation)}</div>'
+    else:
+        sense = html.escape(str(card["sense_definition_en"]))
+        meaning_details = f"<br>{translations}<br><small>{sense}</small>"
     family_tag = re.sub(
         r"[^A-Za-z0-9_:-]+",
         "_",
@@ -85,7 +91,7 @@ def semantic_card_rows(card: sqlite3.Row | dict, *, directions=("meaning", "reca
             raise ValueError("Semantic card has no contexts for requested direction")
         payload = html.escape(json.dumps(rendered, ensure_ascii=False), quote=True)
         side = "front" if direction == "meaning" else "recall"
-        details = f"<br>{translations}<br><small>{sense}</small>" if direction == "meaning" else ""
+        details = meaning_details if direction == "meaning" else ""
         rows.append({
             "Front": _semantic_front_html(payload, key, side, rendered[0]),
             "Back": _semantic_back_html(payload, key, side, rendered[0], details),
@@ -96,7 +102,7 @@ def semantic_card_rows(card: sqlite3.Row | dict, *, directions=("meaning", "reca
 
 def _semantic_context_enabled(context: dict[str, Any], direction: str) -> bool:
     directions = context.get("directions")
-    return not directions or direction in directions
+    return not context.get("pending_review") and (not directions or direction in directions)
 
 
 def _semantic_recall_distractors_html(context: dict[str, Any]) -> str:
@@ -166,7 +172,10 @@ def _semantic_back_html(
 
 
 def emphasize_target(sentence: str, target: str, replacement: str, *, replacement_is_html: bool = False) -> str:
-    match = re.search(re.escape(target), sentence, flags=re.IGNORECASE)
+    pattern = re.escape(target)
+    match = re.search(r"(?<!\w)" + pattern + r"(?!\w)", sentence, flags=re.I)
+    if match is None:
+        match = re.search(pattern, sentence, flags=re.I)
     if not match:
         return html.escape(sentence)
     selected = replacement if replacement_is_html else f"<b>{replacement}</b>"

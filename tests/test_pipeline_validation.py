@@ -178,3 +178,12 @@ def test_recall_distractors_must_not_repeat_target() -> None:
 def test_cluster_analysis_schema_requires_cluster_choice_and_leader() -> None:
     schema = ClusterAnalysis.model_json_schema()
     assert {"cluster_id", "leader", "cluster_definition_en"} <= set(schema["required"])
+
+
+@pytest.mark.parametrize("field", ["translations_ru", "replacement_ru", "context_explanation_ru"])
+def test_mixed_language_fails_imported_enrichment_validation(field):
+    entry = dict(id="a", translations_ru=["улучшить"], replacement_ru="улучшить",
+                 context_explanation_ru="Добиться лучших результатов.", forbidden_alternatives_en=[])
+    entry[field] = ["改善у"] if field == "translations_ru" else "改善у"
+    with pytest.raises(ValidationError):
+        EnrichedItem.model_validate(entry)

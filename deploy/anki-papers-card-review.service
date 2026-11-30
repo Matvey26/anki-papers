@@ -1,0 +1,14 @@
+[Unit]
+Description=Review changed Anki Papers card examples
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=__USER__
+WorkingDirectory=__APP_DIR__
+EnvironmentFile=__APP_DIR__/.env
+ExecStart=__APP_DIR__/.venv/bin/python -m articles_to_anki.jobs.card_review --data-dir __APP_DIR__/data
+UMask=0077
+PrivateTmp=true
+NoNewPrivileges=true

@@ -70,7 +70,15 @@
       {% for card in cards %}
         <article class="saved-card">
           <div><strong>{{ card['target'] }}</strong><span>{{ card['document_name'] }} · стр. {{ card['page'] }}</span></div>
-          <p>{{ card['sentence'] }}</p>
+          <div class="saved-context">
+            <p lang="en">{{ card['sentence'] }}</p>
+            {% if card['sense_explanation_ru'] %}
+              <details><summary>{{ card['equivalent_ru'] }}</summary><p>{{ card['sense_explanation_ru'] }}</p></details>
+            {% endif %}
+            {% if card['review_status'] in ('uncertain', 'mixed') and card['review_reason'] %}
+              <details><summary>Перевод требует уточнения</summary><p>{{ card['review_reason'] }}</p></details>
+            {% endif %}
+          </div>
           <span class="card-sync-badge {{ 'is-synced' if card['anki_synced_at'] else 'is-pending' }}">{{ sync_labels[card['id']] }}</span>
           <form action="{{ url_for('delete_card', card_id=card['id']) }}" method="post">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

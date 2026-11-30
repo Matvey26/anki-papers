@@ -16,19 +16,15 @@ from articles_to_anki.cards.text import normalize_selected_text, normalize_targe
 from articles_to_anki.enrichment.prompts import DEFAULT_SEMANTIC_MODEL
 from articles_to_anki.models import ClusterAnalysis
 from articles_to_anki.rebuilding.constants import LOGGER, ProgressReporter
-from articles_to_anki.rebuilding.contexts import (
-    _docs_and_indexes,
-    _mined_contexts_for_cluster,
-    _old_mined_contexts,
-)
+from articles_to_anki.rebuilding.contexts import _old_mined_contexts
 from articles_to_anki.rebuilding.identity import _cluster_id
 from articles_to_anki.rebuilding.seeds import (
     _cluster_candidate_models,
-    _cluster_candidates,
     _collect_seeds,
     _highlight_entries,
 )
 from articles_to_anki.rebuilding.types import RebuildCluster
+from articles_to_anki.rebuilding.reviewed import reviewed_for_rebuild
 from articles_to_anki.storage.anki_deletions import dismissed_examples
 
 
@@ -44,17 +40,16 @@ def rebuild_semantic_deck(
     Deterministic replay: highlights are processed in created_at order and
     joined with clusters the same way the live site does. Analyses of already
     enriched highlights are seeded from the current cards; only new highlights
-    and first-time context approvals reach the model, and every LLM result is
-    cached by content so rebuilds are free after the first run. The stored
-    cards table is never modified.
+    need model analysis. Reviewed senses keep their identity and examples.
+    The stored cards table is never modified.
     """
     if progress is None:
         progress = lambda _percent, _stage: None
     progress(2, "Собираю данные")
     seeds, seeds_old_cards = _collect_seeds(database, user_id)
     entries = _highlight_entries(database, user_id)
+    reviewed_cards, reviewed_highlights = reviewed_for_rebuild(database, user_id, entries)
     clusters: list[RebuildCluster] = []
-    highlight_to_cluster: dict[str, str] = {}
 
     api_key = os.environ.get("OPENROUTER_API_KEY", "")
     model = os.environ.get("OPENROUTER_SEMANTIC_MODEL", DEFAULT_SEMANTIC_MODEL)
@@ -65,8 +60,9 @@ def rebuild_semantic_deck(
             3 + 47 * entry_index // entry_count,
             f"Слова и кластеры · {entry_index + 1}/{len(entries)}",
         )
+        if entry.id in reviewed_highlights:
+            continue
         normalized_highlight = normalize_selected_text(entry.target)
-        candidates = _cluster_candidates(clusters, normalized_highlight)
         analysis_data = seeds.get(entry.id)
         if analysis_data is None:
             try:
@@ -93,37 +89,27 @@ def rebuild_semantic_deck(
         except Exception:
             continue
         leader = str(analysis.leader or entry.target)
-        cluster = next(
-            (
-                item
-                for item in candidates
-                if item.leader.casefold() == leader.casefold()
-            ),
-            None,
-        )
+        old_card_id = seeds_old_cards.get(entry.id)
+        generated_id = old_card_id or _cluster_id(leader, entry.sentence)
+        requested_id = old_card_id or analysis.cluster_id
+        candidate_ids = {requested_id, generated_id}
+        cluster = next((item for item in clusters if item.id in candidate_ids), None)
         if cluster is None:
-            old_card_id = seeds_old_cards.get(entry.id)
-            cluster_id = old_card_id or _cluster_id(leader, entry.sentence)
-            cluster = next(
-                (item for item in clusters if item.id == cluster_id),
-                None,
+            cluster = RebuildCluster(
+                id=generated_id,
+                target=entry.target,
+                leader=leader,
+                sentence=entry.sentence,
+                part_of_speech=analysis.part_of_speech.casefold(),
+                sense_definition_en=analysis.cluster_definition_en,
+                translations=list(analysis.translations_ru),
+                contexts=[],
+                highlight_ids=[],
+                old_card_ids=[old_card_id] if old_card_id else [],
+                source_page=entry.page,
+                document_id=entry.document_id,
             )
-            if cluster is None:
-                cluster = RebuildCluster(
-                    id=cluster_id,
-                    target=entry.target,
-                    leader=leader,
-                    sentence=entry.sentence,
-                    part_of_speech=analysis.part_of_speech.casefold(),
-                    sense_definition_en=analysis.cluster_definition_en,
-                    translations=list(analysis.translations_ru),
-                    contexts=[],
-                    highlight_ids=[],
-                    old_card_ids=[old_card_id] if old_card_id else [],
-                    source_page=entry.page,
-                    document_id=entry.document_id,
-                )
-                clusters.append(cluster)
+            clusters.append(cluster)
         source_context = {
             "id": entry.id,
             "source": "user_pdf",
@@ -156,9 +142,7 @@ def rebuild_semantic_deck(
         else:
             previous.setdefault("highlight_ids", [previous["id"]]).append(entry.id)
         cluster.highlight_ids.append(entry.id)
-        highlight_to_cluster[entry.id] = cluster.id
 
-    parsed_documents, indexes = _docs_and_indexes(database, user_id)
     old_mined = _old_mined_contexts(database, user_id)
     dismissed = dismissed_examples(database, user_id)
     cluster_count = max(len(clusters), 1)
@@ -176,25 +160,16 @@ def rebuild_semantic_deck(
                 sentence_key = " ".join(
                     str(item.get("sentence") or "").casefold().split()
                 )
-                if sentence_key in known_sentences or source_example_key(item["target"], item["sentence"]) in dismissed:
+                key = source_example_key(item["target"], item["sentence"])
+                if not item.get("reviewed") or sentence_key in known_sentences or key in dismissed:
                     continue
                 cluster.contexts.append(dict(item))
                 known_sentences.add(sentence_key)
-        cluster.contexts.extend(
-            _mined_contexts_for_cluster(
-                cluster,
-                parsed_documents,
-                indexes,
-                data_dir=data_dir,
-                user_id=user_id,
-                api_key=api_key,
-                model=model,
-                dismissed=dismissed,
-            )
-        )
+        # Freshly mined sentences receive a contextual translation in the review
+        # pipeline. A rebuild must never invent an inflection for a new example.
 
-    cards: list[dict[str, Any]] = []
-    card_map: dict[str, str] = {}
+    cards: list[dict[str, Any]] = reviewed_cards
+    card_map: dict[str, str] = {card["id"]: card["id"] for card in reviewed_cards}
     for cluster in clusters:
         translation = cluster.translations[0] if cluster.translations else ""
         replacement = (

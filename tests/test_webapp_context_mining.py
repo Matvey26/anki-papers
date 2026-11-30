@@ -10,6 +10,8 @@ import articles_to_anki.cards.article_contexts as ref_cards_article_contexts
 import articles_to_anki.cards.rendering as ref_cards_rendering
 import articles_to_anki.documents.text_cache as ref_documents_text_cache
 from articles_to_anki.extract import DocumentText
+from articles_to_anki.cards.review import apply_review, evidence_hash
+from articles_to_anki.enrichment.review import SenseReview
 
 
 def test_uploaded_articles_add_meaning_only_context_without_highlight(
@@ -86,6 +88,18 @@ def test_uploaded_articles_add_meaning_only_context_without_highlight(
             "SELECT text_path FROM documents WHERE id = ?", (document_id,)
         ).fetchone()[0]
         assert Path(text_path).is_file()
+        assert contexts[-1]["pending_review"] and contexts[-1]["replacement"] == ""
+        assert "considerably" not in ref_cards_rendering.semantic_card_rows(card)[0]["Front"]
+        review = SenseReview(status="ready", equivalent_ru="отставать", explanation_ru="Уступать соперникам.",
+                             reason="", examples=[
+                                 {"id": source_context["id"], "action": "keep", "replacement_ru": "уступает"},
+                                 {"id": contexts[-1]["id"], "action": "keep", "replacement_ru": "отстают"},
+                             ])
+        with database:
+            apply_review(database, 1, card["id"], evidence_hash(card), review)
+        assert ref_cards_article_contexts.refresh_article_contexts(database, 1) == set()
+        card = database.execute("SELECT * FROM cards WHERE id=?", (card["id"],)).fetchone()
+        assert json.loads(card["contexts_json"])[-1]["replacement"] == "отстают"
         rows = ref_cards_rendering.semantic_card_rows(card)
         assert "considerably &lt;b&gt;trail behind" in rows[0]["Front"]
         assert "considerably &lt;b&gt;trail behind" not in rows[1]["Front"]

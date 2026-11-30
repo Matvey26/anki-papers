@@ -14,12 +14,16 @@ from .semantic_payload import payload
 def _without_removed(existing, removed, remaining):
     identities = [rendered_passage(item) for item in existing]
     available = set(identities)
+    live = {source_passage(c) for c in remaining}
+    rejected = {source_passage(c) for c in removed}
+    # An explicitly rejected OCR variant can share every character near the
+    # target with a cleaned version. Exact decisions outrank fuzzy matches.
+    discard = (available & rejected) - live
     protected = set()
-    for source in remaining:
-        protected.update(match_passage(source_passage(source), available))
-    discard = set()
-    for source in removed:
-        matches = match_passage(source_passage(source), available) - protected
+    for source in live:
+        protected.update(match_passage(source, available - discard))
+    for source in rejected - available:
+        matches = match_passage(source, available - discard) - protected
         if len(matches) > 1:
             raise PermanentSyncError("ambiguous_removed_context")
         discard.update(matches)
@@ -54,6 +58,7 @@ def _replace_basic_example(field, card, direction, removed, remaining):
 def remaining_example_edits(note, card, direction):
     """Compute targeted field patches, also used to verify the post-sync result."""
     removed = [c for c in card.get("removed_contexts", ()) if _semantic_context_enabled(c, direction)]
+    removed.extend(card.get("review_exclusions", ()))
     if not removed:
         return {}
     remaining = [c for c in (card.get("contexts") or [card]) if _semantic_context_enabled(c, direction)]

@@ -110,3 +110,57 @@ def test_removed_example_is_not_mined_again_from_the_pdf(tmp_path, monkeypatch):
     assert refresh_article_contexts(db, 1) == set()
     assert SECOND not in db.execute("SELECT contexts_json FROM cards").fetchone()[0]
     db.close()
+
+
+def test_archived_excerpt_follows_its_last_matching_highlight_into_anki(tmp_path, monkeypatch):
+    from contextlib import closing
+    from anki.collection import Collection
+    from anki_papers_sync_worker.note_matching import semantic_contexts
+    from anki_papers_sync_worker.official import OfficialAnkiAdapter
+    from anki_papers_sync_worker.site_deletions import apply_site_deletions, pending_deletions
+    from anki_papers_sync_worker.state import SyncState
+    from test_note_adoption import run
+
+    db, client, _, docs, marks, cid = profile(tmp_path, monkeypatch, SENTENCE)
+    mark(client, docs[1], 20, SECOND)
+    card = SyncState._cards(db, 1)[0]
+    alias = {**card["contexts"][0], "id": "archived-copy", "source": "anki_archive",
+             "target": "robust result", "source_context_id": marks[0]}
+    independent = {**alias, "id": "independent", "sentence": "Another unrelated but robust result."}
+    del independent["source_context_id"]
+    card["contexts"].extend([alias, independent])
+    with db:
+        db.execute("UPDATE cards SET contexts_json=? WHERE id=?", (json.dumps(card["contexts"]), cid))
+    with closing(Collection(str(tmp_path / "collection.anki2"))) as col:
+        cloud = {**card, "id": "before-reinstallation"}
+        notes = [OfficialAnkiAdapter._add_note(col, cloud, side, 1) for side in ("meaning", "recall")]
+        links, _, _ = run(col, [card])
+        col.db.execute("UPDATE cards SET type=2,queue=2,due=123,ivl=19,reps=11")
+        schedule = "SELECT id,nid,queue,due,ivl,reps FROM cards ORDER BY id"
+        before = col.db.all(schedule)
+
+        delete(client, docs[0], marks[0])
+        card = SyncState._cards(db, 1)[0]
+        migrated = next(item for item in card["contexts"] if item["id"] == alias["id"])
+        assert migrated["source_context_id"] == marks[1]
+        assert pending_deletions(db, 1, "active")[-1].contexts == []
+        delete(client, docs[1], marks[1])
+        card = SyncState._cards(db, 1)[0]
+        assert alias["id"] not in {item["id"] for item in card["contexts"]}
+        assert independent in card["contexts"]
+        assert [item["id"] for item in card["review_exclusions"]] == [alias["id"]]
+        events = pending_deletions(db, 1, "active")
+        assert {item["id"] for item in events[-1].contexts} == {marks[1], alias["id"]}
+        cards = apply_site_deletions(col, events, [card], links)
+        links, _, _ = run(col, cards, links)
+        run(col, [card], links)
+        assert before == col.db.all(schedule)
+        for previous in notes:
+            note = col.get_note(previous.id)
+            assert note.guid == previous.guid
+            for field in note.fields[:2]:
+                examples = [item["front"] for item in semantic_contexts(field)]
+                assert len(examples) == 2
+                assert any("independent experiment" in text for text in examples)
+                assert any("unrelated" in text for text in examples)
+    db.close()

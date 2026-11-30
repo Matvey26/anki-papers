@@ -95,3 +95,18 @@ def test_shared_occurrence_protects_example_and_unrelated_personal_html(tmp_path
         assert remaining_example_edits(plain, site, "meaning") == {0: second["sentence"]}
         plain.fields[0] = "A справедливый vote."
         assert remaining_example_edits(plain, site, "recall") == {0: "A справедливый comparison survives."}
+
+
+def test_review_replaces_rejected_ocr_excerpt_with_verified_clean_version(tmp_path):
+    with closing(Collection(str(tmp_path / "col.anki2"))) as col:
+        keep = context("h", "We considered several different options before making a fair choice for everyone involved in this case.")
+        ocr = {**keep, "id": "ocr", "sentence": "16 " + keep["sentence"]}
+        remote = {**semantic("cloud"), "contexts": [ocr]}
+        note = OfficialAnkiAdapter._add_note(col, remote, "recall", 1)
+        site = {**semantic("site"), "contexts": [keep], "review_exclusions": [ocr]}
+        patches = remaining_example_edits(note, site, "recall")
+        assert set(patches) == {0, 1}
+        for field in patches.values():
+            assert "16 We considered" not in field
+            assert len(semantic_contexts(field)) == 1
+            assert semantic_contexts(field)[0]["front"].startswith("We considered")

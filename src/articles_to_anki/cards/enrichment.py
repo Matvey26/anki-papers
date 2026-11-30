@@ -63,7 +63,7 @@ def enrich_highlight_row(
         if ready is not None:
             return ready
         current = find_cluster_candidates(database, user_id, normalized_highlight)
-        if [c.cluster_id for c in current] == [c.cluster_id for c in candidates]:
+        if current == candidates:
             break
         # A competing analysis added/deleted a relevant sense. Ask with fresh candidates.
         database.commit()
@@ -104,23 +104,20 @@ def enrich_highlight_row(
     if existing is not None:
         contexts = json.loads(existing["contexts_json"] or "[]")
         source_key = source_example_key(row["target"], row["sentence"])
-        known_examples = {
-            source_example_key(str(item.get("target", "")), str(item.get("sentence", "")))
-            for item in contexts if isinstance(item, dict) and item.get("source") != "article_context"
-        }
-        if source_key not in known_examples:
-            # A mined example at this location becomes a reader-selected context,
-            # eligible for recall and tied to the highlight lifecycle.
-            contexts = [
-                item for item in contexts
-                if item.get("source") != "article_context"
-                or source_example_key(item["target"], item["sentence"]) != source_key
-            ]
+        same_passage = [item for item in contexts
+                        if source_example_key(item["target"], item["sentence"]) == source_key]
+        reviewed = next((item for item in same_passage if item.get("reviewed")), None)
+        if reviewed:
+            replacement = reviewed["replacement"]
+            translations = json.dumps(reviewed["translations"], ensure_ascii=False)
+            source_context.update(replacement=replacement, translations=reviewed["translations"], reviewed=True)
+        if not any(item.get("source") in {"user_pdf", "reader", "pdf_import"} for item in same_passage):
+            # An archived or mined passage now belongs to a real reader selection.
+            contexts = [item for item in contexts if item not in same_passage]
             contexts.append(source_context)
-        card_translations = merge_semantic_translations(
-            json.loads(existing["translations_json"]),
-            analysis.translations_ru,
-        )
+        card_translations = json.loads(existing["translations_json"])
+        if not existing["sense_explanation_ru"]:
+            card_translations = merge_semantic_translations(card_translations, analysis.translations_ru)
         database.execute(
             """UPDATE cards SET contexts_json = ?, translations_json = ?,
                sense_definition_en = ?, csv_exported_at = NULL,
@@ -128,7 +125,7 @@ def enrich_highlight_row(
             (
                 json.dumps(contexts, ensure_ascii=False),
                 json.dumps(card_translations, ensure_ascii=False),
-                analysis.cluster_definition_en,
+                (existing["sense_definition_en"] if existing["sense_explanation_ru"] else analysis.cluster_definition_en),
                 existing["id"],
                 user_id,
             ),

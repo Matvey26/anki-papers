@@ -9,6 +9,7 @@ from typing import Any
 
 from articles_to_anki.cards.clusters import MissingApiKeyError
 from articles_to_anki.enrichment.clusters import analyse_cluster_assignment
+from articles_to_anki.enrichment.prompts import CLUSTER_SYSTEM_PROMPT
 from articles_to_anki.enrichment.contexts import approve_context_candidates
 from articles_to_anki.storage.files import replace_managed_file
 from articles_to_anki.models import ClusterAnalysis, ClusterCandidate, ContextCandidate
@@ -38,28 +39,6 @@ def _store_result(path: Path, key: str, value: Any) -> None:
         replace_managed_file(path, json.dumps(cache, ensure_ascii=False).encode())
 
 
-def _candidate_cache_payload(candidate: Any) -> dict[str, Any]:
-    """Stable content of one cluster candidate for cache keys (model or dict)."""
-    cluster_id = getattr(candidate, "cluster_id", None)
-    leader = getattr(candidate, "leader", None)
-    examples = getattr(candidate, "examples", None)
-    if cluster_id is None and isinstance(candidate, dict):
-        cluster_id = candidate.get("cluster_id")
-        leader = candidate.get("leader")
-        examples = candidate.get("examples")
-    example_payload = []
-    for item in examples or []:
-        highlight = getattr(item, "highlight", None)
-        context = getattr(item, "context", None)
-        if highlight is None and isinstance(item, dict):
-            highlight = item.get("highlight")
-            context = item.get("context")
-        example_payload.append(
-            {"highlight": str(highlight or ""), "context": str(context or "")}
-        )
-    return {"cluster_id": str(cluster_id or ""), "leader": str(leader or ""), "examples": example_payload}
-
-
 def cluster_analysis_cached(
     cache_dir: Path,
     user_id: int,
@@ -84,11 +63,12 @@ def cluster_analysis_cached(
     key_payload = json.dumps(
         {
             "model": model,
+            "prompt": CLUSTER_SYSTEM_PROMPT,
             "target": target,
             "normalized_target": normalized_target,
             "sentence": sentence,
             "candidates": [
-                _candidate_cache_payload(candidate) for candidate in candidates
+                candidate.model_dump(exclude_defaults=True) for candidate in candidates
             ],
         },
         ensure_ascii=False,

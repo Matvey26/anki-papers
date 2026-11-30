@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 
 from articles_to_anki.enrichment import client
-from articles_to_anki.enrichment.client import _strip_json_code_fence
 from articles_to_anki.enrichment.prompts import (
     CLUSTER_SYSTEM_PROMPT,
     DEFAULT_SEMANTIC_MODEL,
@@ -38,7 +37,7 @@ def analyse_cluster_assignment(
                         "normalized_highlight": normalized_target,
                         "context": sentence,
                         "candidate_clusters": [
-                            item.model_dump() for item in candidates
+                            item.model_dump(exclude_defaults=True) for item in candidates
                         ],
                     },
                     ensure_ascii=False,
@@ -60,11 +59,7 @@ def analyse_cluster_assignment(
     }
     if not model.startswith("openai/gpt-5.6-luna"):
         payload["temperature"] = 0.1
-    result = client._post_json(payload, api_key)
-    content = result["choices"][0]["message"]["content"]
-    if not isinstance(content, str):
-        raise RuntimeError("OpenRouter returned non-text cluster analysis.")
-    analysis = ClusterAnalysis.model_validate_json(_strip_json_code_fence(content))
+    analysis = client.post_validated(payload, api_key, ClusterAnalysis.model_validate_json)
     if analysis.cluster_id not in allowed_cluster_ids:
         raise RuntimeError("OpenRouter selected a cluster outside the candidate set.")
     _validate_recall_distractors(target, analysis.source_distractors)

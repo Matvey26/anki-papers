@@ -39,10 +39,23 @@ class SemanticPayload:
     body_start: int
     side: str
 
-    def with_contexts(self, updated: list[dict]) -> str:
-        if updated == self.contexts:
-            return self.field
+    def with_contexts(self, updated: list[dict], *, alternate_first: dict | None = None) -> str:
         field = self.field
+        if updated[0] != self.contexts[0] or alternate_first is not None:
+            # Recognize only verbatim generated fallback markup, possibly from
+            # the other side of an older note with two historical Russian cues.
+            new = self.fallback(updated[0])
+            candidates = {self.fallback(self.contexts[0])}
+            if alternate_first is not None:
+                candidates.add(self.fallback(alternate_first))
+            end = field.find("</div>", self.body_start)
+            body = field[self.body_start:end] if end >= self.body_start else ""
+            matches = [old for old in candidates if body.count(old) == 1]
+            if len(matches) == 1 and matches[0] != new:
+                pos = self.body_start + body.index(matches[0])
+                field = field[:pos] + new + field[pos + len(matches[0]):]
+        if updated == self.contexts:
+            return field
         if updated[:len(self.contexts)] == self.contexts:
             # An adopted note may use custom JSON spacing or escape sequences.
             # Appending needs only one insertion before its original closing bracket.
@@ -51,14 +64,6 @@ class SemanticPayload:
                 pos = self.value_start + len(raw) - 1
                 extra = json.dumps(updated[len(self.contexts):], ensure_ascii=False)[1:-1]
                 return field[:pos] + "," + html.escape(extra, quote=True) + field[pos:]
-        if updated[0] != self.contexts[0]:
-            old, new = (self.fallback(item) for item in (self.contexts[0], updated[0]))
-            # Change only the original fallback fragment inside the managed container;
-            # preserve any personal annotation before/after it and the answer script.
-            end = field.find("</div>", self.body_start)
-            if end >= self.body_start and field.count(old, self.body_start, end) == 1:
-                pos = field.index(old, self.body_start, end)
-                field = field[:pos] + new + field[pos + len(old):]
         value = html.escape(json.dumps(updated, ensure_ascii=False), quote=True)
         return field[:self.value_start] + value + field[self.value_end:]
 

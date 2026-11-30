@@ -105,7 +105,7 @@ class NoteReconciler:
                     note = self._add_note(collection, card, direction, deck_id)
                 else:
                     existing += 1
-                if add and card.get("removed_contexts"):
+                if add and (card.get("removed_contexts") or card.get("review_exclusions")):
                     previous = remove_linked_contexts(collection, note, card, direction, previous)
                 old_hash = previous.get("field_hash") if previous else None
                 signature = baseline = None

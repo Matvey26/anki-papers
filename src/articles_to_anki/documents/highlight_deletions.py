@@ -35,8 +35,8 @@ def delete_site_card(db, card, removed_highlights=()) -> None:
 def _retain_card(db, card, removed, remaining) -> None:
     contexts = json.loads(card["contexts_json"] or "[]")
     siblings = {_example_key(row): row["id"] for row in remaining}
-    removed_ids = {row["id"] for row in removed}
-    lost_examples = {_example_key(row) for row in removed} - siblings.keys()
+    removed_keys = {row["id"]: _example_key(row) for row in removed}
+    lost_examples = set(removed_keys.values()) - siblings.keys()
     retained = []
     evidence = {}
     for item in contexts:
@@ -44,26 +44,40 @@ def _retain_card(db, card, removed, remaining) -> None:
             retained.append(item)
             continue
         key = _example_key(item)
-        if key in lost_examples:
+        origin = removed_keys.get(item.get("source_context_id"))
+        if origin in siblings:
+            # Another selection of exactly this passage now owns its archived excerpt.
+            item = {**item, "source_context_id": siblings[origin]}
+        if key in lost_examples or origin in lost_examples:
             if item.get("id"):
                 evidence[item["id"]] = item
             continue
-        if item.get("id") in removed_ids and key in siblings:
+        if item.get("id") in removed_keys and key in siblings:
             item = {**item, "id": siblings[key]}
         retained.append(item)
     for row in removed:
         if _example_key(row) in lost_examples:
             evidence.setdefault(row["id"], _removed_highlight(row))
     uid, cid = card["user_id"], card["id"]
-    record_site_deletion(db, uid, cid, list(evidence.values()))
+    surviving = {_example_key(item) for item in retained
+                 if isinstance(item, dict) and item.get("target") and item.get("sentence")}
+    withdrawn = [item for item in evidence.values() if _example_key(item) not in surviving]
+    record_site_deletion(db, uid, cid, withdrawn)
     anchor = remaining[0]
     if card["semantic_version"] == 1:
+        # PDF and recovered Anki may mark different spans at the same location.
+        # Retain the archived span's dismissal after the sync outbox is acknowledged.
+        exclusions = {_example_key(item): item for item in json.loads(card["review_exclusions_json"] or "[]")}
+        for item in withdrawn:
+            if item.get("source_context_id") in removed_keys:
+                exclusions[_example_key(item)] = item
         db.execute(
-            """UPDATE cards SET document_id=?, sentence=?, page=?, contexts_json=?,
+            """UPDATE cards SET document_id=?, sentence=?, page=?, contexts_json=?, review_exclusions_json=?,
                csv_exported_at=NULL, apkg_exported_at=NULL, anki_synced_at=NULL
                WHERE id=? AND user_id=?""",
             (anchor["document_id"], anchor["sentence"], anchor["page"],
-             json.dumps(retained, ensure_ascii=False), cid, uid),
+             json.dumps(retained, ensure_ascii=False), json.dumps(list(exclusions.values()), ensure_ascii=False),
+             cid, uid),
         )
     else:
         db.execute(

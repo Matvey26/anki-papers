@@ -32,6 +32,7 @@ backup_dir="$data_dir/backups/$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$backup_dir"
 chmod 700 "$backup_dir"
 
+run_root systemctl stop anki-papers-card-review.timer anki-papers-card-review.service 2>/dev/null || true
 run_root systemctl stop anki-papers.service 2>/dev/null || true
 run_root systemctl stop anki-papers-web.service 2>/dev/null || true
 run_root systemctl stop anki-papers-sync-worker.service 2>/dev/null || true
@@ -63,8 +64,8 @@ for unit in anki-papers-web anki-papers-sync-worker; do
     "deploy/$unit.service" > "$rendered"
   run_root install -m 0644 "$rendered" "/etc/systemd/system/$unit.service"
 done
-for unit in anki-papers-backup anki-papers-yandex-token; do
-  sed -e "s|__APP_DIR__|$app_dir|g" "deploy/$unit.service" > "$app_dir/.$unit.service"
+for unit in anki-papers-backup anki-papers-yandex-token anki-papers-card-review; do
+  sed -e "s|__APP_DIR__|$app_dir|g" -e "s|__USER__|$current_user|g" "deploy/$unit.service" > "$app_dir/.$unit.service"
   run_root install -m 0644 "$app_dir/.$unit.service" "/etc/systemd/system/$unit.service"
   run_root install -m 0644 "deploy/$unit.timer" "/etc/systemd/system/$unit.timer"
 done
@@ -73,12 +74,12 @@ run_root install -m 0644 deploy/Caddyfile /etc/caddy/Caddyfile
 run_root systemctl disable --now anki-papers.service 2>/dev/null || true
 run_root systemctl daemon-reload
 run_root systemctl enable anki-papers-web.service anki-papers-sync-worker.service caddy.service
-run_root systemctl enable --now anki-papers-backup.timer anki-papers-yandex-token.timer
+run_root systemctl enable --now anki-papers-backup.timer anki-papers-yandex-token.timer anki-papers-card-review.timer
 run_root systemctl restart anki-papers-web.service anki-papers-sync-worker.service caddy.service
 run_root systemctl is-active --quiet anki-papers-web.service
 run_root systemctl is-active --quiet anki-papers-sync-worker.service
 run_root systemctl is-active --quiet caddy.service
-run_root systemctl is-active --quiet anki-papers-backup.timer anki-papers-yandex-token.timer
+run_root systemctl is-active --quiet anki-papers-backup.timer anki-papers-yandex-token.timer anki-papers-card-review.timer
 unset DEPLOY_PASSWORD_B64
 
 .venv/bin/python - <<'PY'
