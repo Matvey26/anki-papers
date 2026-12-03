@@ -39,10 +39,12 @@
               {% endif %}
             </span>
           </a>
-          <button class="link-button article-rename" type="button" aria-haspopup="dialog"
+          <button class="round-icon-button article-rename" title="Переименовать статью" type="button" aria-haspopup="dialog"
                   aria-label="Переименовать статью «{{ document['display_title'] }}»"
                   data-rename-url="{{ url_for('rename_article', document_id=document['id']) }}"
-                  data-document-name="{{ document['display_title'] }}">Переименовать</button>
+                  data-document-name="{{ document['display_title'] }}">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 4.5-1 12-12a2.5 2.5 0 0 0-3.5-3.5l-12 12L4 20Zm11-14 3.5 3.5"/></svg>
+          </button>
           <div class="article-icon-actions">
             <a class="round-icon-button" href="{{ url_for('highlighted_pdf', document_id=document['id']) }}" aria-label="Скачать PDF с хайлайтами" title="Скачать PDF с хайлайтами">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m0 0 4-4m-4 4-4-4M5 18v2h14v-2"/></svg>
