@@ -1,0 +1,15 @@
+{% macro dictionary_control(place) %}
+<div class="dictionary-control" data-dictionary-control="{{ place }}" {% if place != "settings" %}hidden{% endif %}>
+  <div class="dictionary-actions">
+    <button type="button" class="primary" data-dictionary-install disabled>Скачать словарь{% if dictionary_release.get('bytes') %} · {{ ('%.1f'|format(dictionary_release.bytes / 1000000)).replace('.', ',') }} МБ{% endif %}</button>
+    <div class="dictionary-progress" data-dictionary-progress hidden>
+      <progress max="100" aria-label="Загрузка словаря"></progress>
+      <span></span>
+    </div>
+    {% if place == "settings" %}
+    <button type="button" class="secondary" data-dictionary-remove hidden>Удалить с устройства</button>
+    {% endif %}
+  </div>
+  <small data-dictionary-status role="status"></small>
+</div>
+{% endmacro %}

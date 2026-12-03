@@ -1,5 +1,6 @@
 import { status, popover, popoverWord, popoverTranslation, selectionPopover, viewerBack, pageStates, highlights, state as readerState } from "./reader-state.js";
 import { scheduleQualityRefresh } from "./reader-pdf.js";
+import { dictionaryLookup } from "./dictionary-store.js";
 import { renderDictionary } from "./reader-dictionary.js";
 import { saveHighlight } from "./reader-highlights.js";
 
@@ -65,9 +66,21 @@ export function showTranslation(event, highlight) {
   }
   readerState.openHighlightId = highlight.id;
   popoverWord.textContent = highlight.target;
+  const anchor = event.currentTarget.getBoundingClientRect();
+  if (highlight.status === "pending" && !highlight.quickTranslation?.length) {
+    void dictionaryLookup(highlight.target).then(groups => {
+      const current = highlights.get(highlight.id);
+      if (!current || current.status !== "pending" || !groups?.length) return;
+      current.quickTranslation = groups;
+      if (!popover.hidden && readerState.openHighlightId === current.id) {
+        renderPopoverText(current);
+        positionOverlay(popover, anchor);
+      }
+    }).catch(() => {});
+  }
   renderPopoverText(highlight);
   popover.hidden = false;
-  positionOverlay(popover, event.currentTarget.getBoundingClientRect());
+  positionOverlay(popover, anchor);
 }
 
 export function renderPopoverText(highlight) {
@@ -77,8 +90,7 @@ export function renderPopoverText(highlight) {
     popoverTranslation.textContent = highlight.error || "Перевод недоступен.";
   } else {
     const groups = highlight.quickTranslation || [];
-    renderDictionary(popoverTranslation, groups, "Перевод готовится…");
-    if (groups.length) popoverTranslation.append("Уточняем по контексту…");
+    renderDictionary(popoverTranslation, groups, "Выделение добавлено.");
   }
 }
 

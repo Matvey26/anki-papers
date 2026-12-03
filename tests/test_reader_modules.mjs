@@ -77,6 +77,7 @@ test("reader modules link and bootstrap without runtime errors", async () => {
   assert.equal(selection.normalizeSelectedText("inter-\nnational"), "international");
   assert.equal(selection.isSelectableTarget("one two three four five"), false);
   assert.equal(selection.isSelectableTarget("rule out"), true);
+  assert.equal(selection.isSelectableTarget("is of high quality"), true);
 });
 
 test("discarding the open highlight closes its popover and clears state", async () => {

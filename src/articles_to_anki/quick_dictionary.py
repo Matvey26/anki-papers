@@ -2,48 +2,12 @@ from __future__ import annotations
 
 import gzip
 import html
-import os
 import re
 import struct
 from collections import defaultdict
+from collections.abc import Iterable
 from html.parser import HTMLParser
 from pathlib import Path
-
-_LEMMATIZER = None
-
-
-def lemma_candidates(word: str) -> list[str]:
-    """All WordNet base forms for a word across parts of speech."""
-    global _LEMMATIZER
-    if _LEMMATIZER is None:
-        try:
-            import nltk
-            from nltk.corpus import wordnet as wn
-
-            nltk_data = os.environ.get("ANKI_PAPERS_DATA_DIR")
-            if nltk_data:
-                nltk.data.path.insert(0, str(Path(nltk_data) / "nltk_data"))
-            nltk.data.path.insert(0, str(Path.cwd() / "data" / "nltk_data"))
-            _LEMMATIZER = wn
-        except (ImportError, LookupError, OSError):
-            _LEMMATIZER = None
-    if _LEMMATIZER is None:
-        return []
-
-    word = word.strip(" -'")
-    if not word:
-        return []
-    candidates: list[str] = []
-    for pos in ("n", "v", "a", "r"):
-        try:
-            morphy = _LEMMATIZER._morphy(word, pos, True)
-        except LookupError:
-            return []
-        for lemma in morphy:
-            if lemma != word and lemma not in candidates:
-                candidates.append(lemma)
-    return candidates
-
 
 _GRAMMAR_RE = re.compile(
     r'<font\s+[^>]*class=["\']grammar["\'][^>]*>([^<]+)</font>', re.IGNORECASE
@@ -86,7 +50,8 @@ class StarDictDictionary:
         if not index_path.is_file() or not data_path.is_file():
             return None
 
-        raw_index = gzip.open(index_path, "rb").read()
+        with gzip.open(index_path, "rb") as index:
+            raw_index = index.read()
         entries: dict[str, list[tuple[int, int]]] = defaultdict(list)
         position = 0
         while position < len(raw_index):
@@ -99,11 +64,11 @@ class StarDictDictionary:
             position = word_end + 9
         return cls(data_path, dict(entries))
 
-    def lookup(self, query: str, *, limit: int = 6) -> list[dict[str, object]]:
+    def lookup(
+        self, query: str, *, lemmas: Iterable[str] = (), limit: int = 6
+    ) -> list[dict[str, object]]:
         key = query.casefold().strip(" -'")
-        keys = [key, *lemma_candidates(key)]
-        if not keys:
-            return []
+        keys = [key, *lemmas]
 
         senses: dict[str, list[dict]] = defaultdict(list)
         groups: dict[str, list[str]] = {}

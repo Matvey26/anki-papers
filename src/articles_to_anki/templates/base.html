@@ -4,6 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Anki Papers{% endblock %}</title>
+  {% if dictionary_release is defined %}
+  <meta name="reader-dictionary" content="{{ dictionary_release.get('revision', '') }}" data-worker="{{ url_for('dictionary_worker') }}">
+  <script type="module" src="{{ url_for('static', filename='dictionary-ui.js') }}"></script>
+  {% endif %}
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
 </head>
 <body class="{% block body_class %}{% endblock %}">

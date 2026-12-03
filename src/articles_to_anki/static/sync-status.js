@@ -4,7 +4,8 @@ if (liveSyncStatus) {
   window.setTimeout(function refreshWhenIdle() {
     const file = document.querySelector("#pdf-file");
     const selectingFile = file && (file.files.length || file === document.activeElement || !document.hasFocus());
-    if (document.visibilityState !== "visible" || selectingFile || document.querySelector("dialog[open]")) {
+    const downloading = document.querySelector("[data-dictionary-control]:not([hidden]) [data-dictionary-progress]:not([hidden])");
+    if (downloading || document.visibilityState !== "visible" || selectingFile || document.querySelector("dialog[open]")) {
       window.setTimeout(refreshWhenIdle, 4000);
       return;
     }

@@ -3,11 +3,8 @@ from __future__ import annotations
 
 import io
 import sqlite3
-import threading
-import time
 from contextlib import closing
 from pathlib import Path
-from typing import Any
 
 from flask import (
     Flask,
@@ -23,13 +20,7 @@ from flask import (
 )
 
 from articles_to_anki.cards.article_contexts import remove_article_contexts_for_document
-from articles_to_anki.cards.text import (
-    is_selectable_target,
-    normalize_selected_text,
-    now,
-    safe_download_name,
-)
-from articles_to_anki.cards.translation import quick_translation_groups
+from articles_to_anki.cards.text import now, safe_download_name
 from articles_to_anki.documents.highlight_deletions import delete_highlight_rows, delete_site_card
 from articles_to_anki.documents.pdf import add_pdf_highlights
 from articles_to_anki.storage.database import get_database
@@ -87,26 +78,6 @@ def register(app: Flask) -> None:
             database.commit()
             flash("Название статьи сохранено.", "success")
         return redirect(url_for("dashboard"))
-
-    @app.get("/api/quick-translation")
-    @login_required
-    def quick_translation() -> Response:
-        word = normalize_selected_text(request.args.get("word", ""))
-        if not is_selectable_target(word):
-            return jsonify(error="Нужно указать до четырёх слов."), 400
-        cache: dict[str, tuple[float, list[dict[str, Any]]]] = app.extensions[
-            "quick_translation_cache"
-        ]
-        lock: threading.Lock = app.extensions["quick_translation_cache_lock"]
-        key = word.casefold()
-        with lock:
-            cached = cache.get(key)
-            if cached and cached[0] > time.monotonic():
-                return jsonify(groups=cached[1])
-        groups = quick_translation_groups(word)
-        with lock:
-            cache[key] = (time.monotonic() + 7 * 24 * 60 * 60, groups)
-        return jsonify(groups=groups)
 
     @app.post("/article/<document_id>/read")
     @login_required

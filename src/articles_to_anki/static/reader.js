@@ -2,7 +2,7 @@ import * as pdfjs from "./vendor/pdfjs/pdf.min.mjs";
 import { workspace, status, highlightDelete, selectionAction, readToggle, highlightSignatures, state as readerState } from "./reader-state.js";
 import { openPdf } from "./reader-pdf.js";
 import { scheduleProgressFromViewport, saveReadState } from "./reader-progress.js";
-import { captureSelection, scheduleSelectionCapture, hideSelectionAction } from "./reader-selection.js";
+import { captureSelection, scheduleSelectionCapture, hideSelectionAction, loadQuickTranslation } from "./reader-selection.js";
 import { hideTranslation, refreshZoomDependentUi, updateReaderControlScales } from "./reader-overlays.js";
 import { saveHighlight, rememberHighlight, highlightSignature, drawPageHighlights, deleteOpenHighlight } from "./reader-highlights.js";
 
@@ -13,6 +13,9 @@ pdfjs.GlobalWorkerOptions.workerSrc = workspace.dataset.workerUrl;
 openPdf().catch((error) => {
   console.error(error);
   status.textContent = "Не удалось открыть PDF.";
+});
+window.addEventListener("dictionarychange", () => {
+  if (readerState.chosenSelection) void loadQuickTranslation(readerState.chosenSelection);
 });
 document.addEventListener("selectionchange", () => scheduleSelectionCapture(300));
 document.addEventListener("pointerup", (event) => {

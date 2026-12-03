@@ -26,7 +26,10 @@ WORDNET_URL = (
 WORDNET_SHA512 = (
     "1923a8bcd56fa0b9a9de91f53070dce28c3a7efbab11d2ef55c87134b1bf30de0f40abab59c39eb15dce54aec9491d8a5a259de212ff4cb25cde0ad09317009a"
 )
-WORDNET_FILES = ("wordnet/data.noun", "wordnet/data.verb", "wordnet/data.adj")
+WORDNET_FILES = (
+    "LICENSE", "index.noun", "index.verb", "index.adj", "index.adv",
+    "noun.exc", "verb.exc", "adj.exc", "adv.exc",
+)
 
 
 def install(data_dir: Path) -> tuple[Path, Path]:
@@ -36,7 +39,7 @@ def install(data_dir: Path) -> tuple[Path, Path]:
 
 
 def _install_dictionary(data_dir: Path) -> Path:
-    destination = data_dir.resolve() / "dictionaries" / "eng-rus"
+    destination = data_dir.resolve() / "dictionaries" / f"eng-rus-{SHA512[:16]}"
     if all((destination / name).is_file() for name in REQUIRED_FILES):
         return destination
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -63,8 +66,8 @@ def _install_dictionary(data_dir: Path) -> Path:
 
 
 def _install_wordnet(data_dir: Path) -> Path:
-    destination = data_dir.resolve() / "nltk_data" / "corpora" / "wordnet"
-    if all((destination / name[8:]).is_file() for name in WORDNET_FILES):
+    destination = data_dir.resolve() / "dictionaries" / f"wordnet-{WORDNET_SHA512[:16]}"
+    if all((destination / name).is_file() for name in WORDNET_FILES):
         return destination
     destination.parent.mkdir(parents=True, exist_ok=True)
 
@@ -84,7 +87,7 @@ def _install_wordnet(data_dir: Path) -> Path:
                 raise RuntimeError("WordNet archive has unexpected layout")
             package.extractall(temporary_path)
         extracted = temporary_path / "wordnet"
-        if not all((extracted / name[8:]).is_file() for name in WORDNET_FILES):
+        if not all((extracted / name).is_file() for name in WORDNET_FILES):
             raise RuntimeError("WordNet archive is incomplete")
         if destination.exists():
             shutil.rmtree(destination)
@@ -95,10 +98,12 @@ def _install_wordnet(data_dir: Path) -> Path:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Install local English-Russian dictionary")
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
+    parser.add_argument("--output-dir", type=Path, default=Path("build/reader-dictionary"))
     args = parser.parse_args()
+    from articles_to_anki.dictionary_bundle import build_package
+
     dictionary, wordnet = install(args.data_dir)
-    print(dictionary)
-    print(wordnet)
+    print(build_package(dictionary, wordnet, args.output_dir))
 
 
 if __name__ == "__main__":

@@ -1,10 +1,17 @@
 {% extends "base.html" %}
+{% from "dictionary_controls.html" import dictionary_control with context %}
 {% block title %}Настройки — Anki Papers{% endblock %}
 {% block content %}
 <header class="page-heading">
   <div><h1>Настройки</h1><p>Состояние AnkiWeb, целевая колода и безопасность аккаунта.</p></div>
   <p class="settings-profile">Профиль: {{ session.get('username') }}</p>
 </header>
+
+<section class="settings-section" id="dictionary">
+  <h2>Быстрый перевод</h2>
+  <p>Англо-русский словарь FreeDict/WikDict хранится в этом браузере и обновляется автоматически.</p>
+  {{ dictionary_control("settings") }}
+</section>
 
 <section class="settings-section sync-settings">
   <div class="section-heading"><div><span class="eyebrow">Основной поток</span><h2>AnkiWeb</h2></div></div>

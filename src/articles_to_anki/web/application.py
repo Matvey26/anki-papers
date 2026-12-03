@@ -13,7 +13,6 @@ from flask import Flask
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from articles_to_anki.enrichment.targets import load_env_file
-from articles_to_anki.quick_dictionary import StarDictDictionary
 from articles_to_anki.security import load_credential_keys
 from articles_to_anki.storage.database import close_database
 from articles_to_anki.storage.schema import init_database
@@ -27,6 +26,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         SECRET_KEY=os.environ.get("APP_SECRET") or secrets.token_hex(32),
         DATA_DIR=data_dir,
         DATABASE=data_dir / "app.sqlite3",
+        DICTIONARY_PACKAGE_DIR=Path.cwd() / "build" / "reader-dictionary",
         MAX_CONTENT_LENGTH=85 * 1024 * 1024,
         AUTO_PROCESS_UPLOADS=True,
         PROCESS_DOCUMENTS_INLINE=False,
@@ -50,11 +50,6 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     app.extensions["highlight_jobs"] = set()
     app.extensions["highlight_jobs_lock"] = threading.Lock()
     app.extensions["reader_highlight_jobs"] = set()
-    app.extensions["quick_translation_cache"] = {}
-    app.extensions["quick_translation_cache_lock"] = threading.Lock()
-    app.extensions["quick_translation_dictionary"] = StarDictDictionary.load(
-        Path(app.config["DATA_DIR"]) / "dictionaries" / "eng-rus"
-    )
     app.extensions["deleted_document_paths"] = {}
     app.extensions["highlight_resume_done"] = False
     app.extensions["rebuild_executor"] = ThreadPoolExecutor(
@@ -78,6 +73,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
     from articles_to_anki.web.routes.settings import register as register_settings
     register_settings(app)
+
+    from articles_to_anki.web.routes.dictionary import register as register_dictionary
+    register_dictionary(app)
 
     from articles_to_anki.web.routes.documents import register as register_documents
     register_documents(app)

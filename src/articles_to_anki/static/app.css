@@ -291,3 +291,21 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   color: #ffdb89;
 }
 .dictionary-result small { display: block; margin: .15em 0 .4em; }
+
+.dictionary-control[hidden], .dictionary-control [hidden] { display: none; }
+.dictionary-control[data-dictionary-control="home"]:not([hidden]) { margin-top: 20px; }
+.dictionary-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.dictionary-control small:not(:empty) { display: block; margin-top: .45em; color: var(--muted); }
+.dictionary-control [data-dictionary-install], .dictionary-progress { width: min(100%, 16rem); }
+.dictionary-progress {
+  min-height: 40px; padding: 5px 12px;
+  display: grid; align-content: center; gap: 3px;
+  border: 1px solid var(--border); border-radius: 7px; background: var(--surface);
+}
+.dictionary-progress span { grid-row: 1; color: var(--text); font-size: .85em; }
+.dictionary-progress progress { width: 100%; height: 6px; accent-color: var(--accent); }
+.selection-popover .dictionary-control { margin: .3em 0; font-size: calc(13px * var(--reader-control-scale)); }
+.selection-popover .dictionary-control .primary { min-height: 0; padding: .5em .8em; }
+.selection-popover .dictionary-control small { color: #ddd; }
+.selection-popover .dictionary-progress { min-height: 0; background: #333; }
+.selection-popover .dictionary-progress span { color: #eee; }

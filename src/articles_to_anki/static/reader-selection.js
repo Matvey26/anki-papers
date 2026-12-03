@@ -1,5 +1,6 @@
-import { dictionaryLookup, renderDictionary } from "./reader-dictionary.js";
-import { workspace, status, selectionPopover, selectionTranslation, selectionAction, pageStates, highlightSignatures, state as readerState } from "./reader-state.js";
+import { dictionaryLookup } from "./dictionary-store.js";
+import { renderDictionary } from "./reader-dictionary.js";
+import { selectionPopover, selectionTranslation, selectionAction, pageStates, highlightSignatures, state as readerState } from "./reader-state.js";
 import { positionOverlay } from "./reader-overlays.js";
 import { highlightSignature, roundCoordinate, makeUuid } from "./reader-highlights.js";
 
@@ -64,9 +65,13 @@ export function hideSelectionAction() {
 
 export async function loadQuickTranslation(selection) {
   try {
-    selection.quickTranslation = await dictionaryLookup(workspace.dataset.quickTranslationUrl, selection.target);
+    selection.quickTranslation = await dictionaryLookup(selection.target);
     if (readerState.chosenSelection !== selection || selectionPopover.hidden) return;
-    renderDictionary(selectionTranslation, selection.quickTranslation, "Быстрый перевод не найден.");
+    if (selection.quickTranslation === null) {
+      selectionTranslation.textContent = "Для быстрого перевода нужен словарь на этом устройстве.";
+    } else {
+      renderDictionary(selectionTranslation, selection.quickTranslation, "Быстрый перевод не найден.");
+    }
     positionOverlay(selectionPopover, readerState.selectionAnchor, true);
   } catch (error) {
     if (readerState.chosenSelection === selection && !selectionPopover.hidden) {
@@ -128,7 +133,7 @@ export function normalizeSelectedText(value) {
     .replace(/[’‘ʼ＇]/g, "'")
     .replace(/[\p{Dash_Punctuation}\u2212]/gu, "-")
     .replace(/[^\p{L}\p{M}\p{N}'\-\s]/gu, " ")
-    .toLocaleLowerCase()
+    .toLowerCase()
     .replace(/\s+/g, " ")
     .replace(/-{2,}/g, "-")
     .replace(/'{2,}/g, "'")
@@ -138,7 +143,7 @@ export function normalizeSelectedText(value) {
 
 export function isSelectableTarget(value) {
   const words = value.split(" ");
-  return words.length <= 3
+  return words.length <= 4
     && words.every((word) => /^[\p{L}\p{N}_]+(?:['’\-][\p{L}\p{N}_]+)*$/u.test(word))
     && value.length <= 100;
 }

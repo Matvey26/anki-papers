@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "dictionary_controls.html" import dictionary_control with context %}
 {% block title %}Библиотека — Anki Papers{% endblock %}
 {% block content %}
 <header class="page-heading">
@@ -17,6 +18,7 @@
     <progress id="upload-progress" max="100" aria-label="Загрузка PDF" hidden></progress>
   </form>
 </header>
+{{ dictionary_control("home") }}
 
 <section>
   <div class="section-heading">
