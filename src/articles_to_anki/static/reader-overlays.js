@@ -1,6 +1,6 @@
 import { status, popover, popoverWord, popoverTranslation, selectionPopover, viewerBack, pageStates, highlights, state as readerState } from "./reader-state.js";
 import { scheduleQualityRefresh } from "./reader-pdf.js";
-import { formatQuickTranslation } from "./reader-selection.js";
+import { renderDictionary } from "./reader-dictionary.js";
 import { saveHighlight } from "./reader-highlights.js";
 
 export function visualBounds() {
@@ -76,10 +76,9 @@ export function renderPopoverText(highlight) {
   } else if (highlight.status === "failed") {
     popoverTranslation.textContent = highlight.error || "Перевод недоступен.";
   } else {
-    const quick = formatQuickTranslation(highlight.quickTranslation || []);
-    popoverTranslation.textContent = quick === "Быстрый перевод не найден."
-      ? "Перевод готовится…"
-      : `${quick} · Уточняем по контексту…`;
+    const groups = highlight.quickTranslation || [];
+    renderDictionary(popoverTranslation, groups, "Перевод готовится…");
+    if (groups.length) popoverTranslation.append("Уточняем по контексту…");
   }
 }
 

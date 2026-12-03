@@ -6,6 +6,7 @@ import os
 import re
 import struct
 from collections import defaultdict
+from html.parser import HTMLParser
 from pathlib import Path
 
 _LEMMATIZER = None
@@ -104,6 +105,7 @@ class StarDictDictionary:
         if not keys:
             return []
 
+        senses: dict[str, list[dict]] = defaultdict(list)
         groups: dict[str, list[str]] = {}
         with self.data_path.open("rb") as dictionary:
             for key in keys:
@@ -112,21 +114,29 @@ class StarDictDictionary:
                     continue
                 for offset, size in offsets:
                     dictionary.seek(offset)
-                    part_of_speech, translations = parse_entry(
-                        dictionary.read(size).decode("utf-8")
-                    )
+                    entry = dictionary.read(size).decode("utf-8")
+                    part_of_speech, translations = parse_entry(entry)
                     if not translations:
                         continue
+                    parser = _SenseParser()
+                    parser.feed(entry)
+                    for sense in parser.senses:
+                        if sense not in senses[part_of_speech]:
+                            senses[part_of_speech].append(sense)
                     values = groups.setdefault(part_of_speech, [])
                     seen = {value.casefold() for value in values}
                     for translation in translations:
+                        if len(values) >= limit:
+                            break
                         if translation.casefold() not in seen:
                             values.append(translation)
                             seen.add(translation.casefold())
-                        if len(values) == limit:
-                            break
         return [
-            {"part_of_speech": part_of_speech, "translations": translations}
+            {
+                "part_of_speech": part_of_speech,
+                "translations": translations,
+                **({"senses": senses[part_of_speech]} if senses[part_of_speech] else {}),
+            }
             for part_of_speech, translations in groups.items()
         ]
 
@@ -138,11 +148,59 @@ def parse_entry(entry: str) -> tuple[str, list[str]]:
     translations: list[str] = []
     seen: set[str] = set()
     for raw_value in _LEAF_DIV_RE.findall(entry):
-        value = _WIKI_LINK_RE.sub(r"\1", html.unescape(raw_value))
-        value = value.replace("\u0301", "")
-        value = " ".join(value.split()).strip(" ,;")
+        value = clean_translation(html.unescape(raw_value))
         key = value.casefold()
         if value and _CYRILLIC_RE.search(value) and key not in seen:
             translations.append(value)
             seen.add(key)
     return part_of_speech, translations
+
+
+def clean_translation(text: str) -> str:
+    value = _WIKI_LINK_RE.sub(r"\1", text).replace("\u0301", "")
+    return " ".join(value.split()).strip(" ,;")
+
+
+class _SenseParser(HTMLParser):
+    """A top-level list item pairs an English gloss with Russian translation divs."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.depth = 0
+        self.in_sense = False
+        self.in_translation = False
+        self.gloss: list[str] = []
+        self.words: list[str] = []
+        self.translation: list[str] = []
+        self.senses: list[dict] = []
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        if tag == "ol":
+            self.depth += 1
+        elif tag == "li" and self.depth == 1:
+            self.in_sense = True
+            self.gloss = []
+            self.words = []
+        elif self.in_sense and tag == "div":
+            self.in_translation = True
+            self.translation = []
+        elif self.in_sense and tag == "li":
+            self.gloss.append(" ")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "ol":
+            self.depth -= 1
+        elif tag == "div" and self.in_translation:
+            self.in_translation = False
+            word = clean_translation("".join(self.translation))
+            if _CYRILLIC_RE.search(word) and word not in self.words:
+                self.words.append(word)
+        elif tag == "li" and self.depth == 1:
+            gloss = " ".join("".join(self.gloss).split())
+            if gloss and self.words:
+                self.senses.append({"gloss": gloss, "translations": self.words})
+            self.in_sense = False
+
+    def handle_data(self, data: str) -> None:
+        if self.in_sense:
+            (self.translation if self.in_translation else self.gloss).append(data)

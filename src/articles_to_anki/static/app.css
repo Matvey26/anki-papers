@@ -267,3 +267,28 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   .sync-meta { display: grid; grid-template-columns: 1fr 1fr; }
   .sync-event { grid-template-columns: 86px 1fr; }
 }
+
+.dictionary-result {
+  min-width: 0;
+  max-width: calc(25rem * var(--reader-control-scale));
+  max-height: 48dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  font-size: calc(14px * var(--reader-control-scale));
+}
+.dictionary-result section { padding: .35em 0; }
+.dictionary-result section + section { border-top: 1px solid #555; }
+.dictionary-result ol { margin: .35em 0 0; padding-inline-start: 1.6em; }
+.dictionary-result li { padding: .18em 0; }
+.dictionary-result li::marker, .dictionary-result small { color: #c4c4c4; }
+.dictionary-result li span {
+  display: inline-block;
+  max-width: 100%;
+  margin: 0 .3em .2em 0;
+  padding: .15em .55em;
+  border-radius: .7em;
+  background: #3f3829;
+  color: #ffdb89;
+}
+.dictionary-result small { display: block; margin: .15em 0 .4em; }

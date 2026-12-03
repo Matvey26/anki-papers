@@ -2,7 +2,7 @@ import * as pdfjs from "./vendor/pdfjs/pdf.min.mjs";
 import { workspace, status, highlightDelete, selectionAction, readToggle, highlightSignatures, state as readerState } from "./reader-state.js";
 import { openPdf } from "./reader-pdf.js";
 import { scheduleProgressFromViewport, saveReadState } from "./reader-progress.js";
-import { scheduleSelectionCapture, hideSelectionAction } from "./reader-selection.js";
+import { captureSelection, scheduleSelectionCapture, hideSelectionAction } from "./reader-selection.js";
 import { hideTranslation, refreshZoomDependentUi, updateReaderControlScales } from "./reader-overlays.js";
 import { saveHighlight, rememberHighlight, highlightSignature, drawPageHighlights, deleteOpenHighlight } from "./reader-highlights.js";
 
@@ -15,7 +15,11 @@ openPdf().catch((error) => {
   status.textContent = "Не удалось открыть PDF.";
 });
 document.addEventListener("selectionchange", () => scheduleSelectionCapture(300));
-document.addEventListener("pointerup", () => scheduleSelectionCapture(70));
+document.addEventListener("pointerup", (event) => {
+  if (event.target.closest?.(".selection-popover, .highlight-popover")) return;
+  window.clearTimeout(readerState.selectionTimer);
+  captureSelection();
+});
 selectionAction.addEventListener("pointerdown", (event) => {
   event.preventDefault();
   event.stopPropagation();
@@ -37,7 +41,7 @@ highlightDelete.addEventListener("click", (event) => {
   void deleteOpenHighlight();
 });
 document.addEventListener("pointerdown", (event) => {
-  if (!event.target.closest?.(".selection-action")) hideSelectionAction();
+  if (!event.target.closest?.(".selection-popover")) hideSelectionAction();
 });
 window.visualViewport?.addEventListener("resize", refreshZoomDependentUi, {passive: true});
 window.visualViewport?.addEventListener("scroll", refreshZoomDependentUi, {passive: true});

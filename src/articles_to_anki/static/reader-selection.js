@@ -1,3 +1,4 @@
+import { dictionaryLookup, renderDictionary } from "./reader-dictionary.js";
 import { workspace, status, selectionPopover, selectionTranslation, selectionAction, pageStates, highlightSignatures, state as readerState } from "./reader-state.js";
 import { positionOverlay } from "./reader-overlays.js";
 import { highlightSignature, roundCoordinate, makeUuid } from "./reader-highlights.js";
@@ -40,6 +41,7 @@ export function captureSelection() {
     hideSelectionAction();
     return;
   }
+  if (readerState.chosenSelection && highlightSignature(readerState.chosenSelection) === signature) return;
   readerState.chosenSelection = provisional;
   selectionAction.textContent = `Добавить «${target}»`;
   selectionTranslation.textContent = "Ищем быстрый перевод…";
@@ -62,14 +64,9 @@ export function hideSelectionAction() {
 
 export async function loadQuickTranslation(selection) {
   try {
-    const url = new URL(workspace.dataset.quickTranslationUrl, window.location.origin);
-    url.searchParams.set("word", selection.target);
-    const response = await fetch(url);
-    if (!response.ok) throw new Error("Быстрый перевод недоступен.");
-    const result = await response.json();
-    selection.quickTranslation = result.groups || [];
+    selection.quickTranslation = await dictionaryLookup(workspace.dataset.quickTranslationUrl, selection.target);
     if (readerState.chosenSelection !== selection || selectionPopover.hidden) return;
-    selectionTranslation.textContent = formatQuickTranslation(selection.quickTranslation);
+    renderDictionary(selectionTranslation, selection.quickTranslation, "Быстрый перевод не найден.");
     positionOverlay(selectionPopover, readerState.selectionAnchor, true);
   } catch (error) {
     if (readerState.chosenSelection === selection && !selectionPopover.hidden) {
@@ -77,14 +74,6 @@ export async function loadQuickTranslation(selection) {
       positionOverlay(selectionPopover, readerState.selectionAnchor, true);
     }
   }
-}
-
-export function formatQuickTranslation(groups) {
-  const text = groups
-    .filter((group) => Array.isArray(group.translations) && group.translations.length)
-    .map((group) => `${group.part_of_speech ? `${group.part_of_speech}: ` : ""}${group.translations.join(", ")}`)
-    .join(" · ");
-  return text || "Быстрый перевод не найден.";
 }
 
 export function selectionPdfRects(range, state) {
