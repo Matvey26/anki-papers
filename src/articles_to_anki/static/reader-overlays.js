@@ -1,8 +1,9 @@
-import { status, popover, popoverWord, popoverTranslation, selectionPopover, viewerBack, pageStates, highlights, state as readerState } from "./reader-state.js";
+import { popover, popoverWord, popoverTranslation, popoverDictionary, popoverActionError, selectionPopover, viewerBack, pageStates, highlights, state as readerState } from "./reader-state.js";
 import { scheduleQualityRefresh } from "./reader-pdf.js";
-import { dictionaryLookup } from "./dictionary-store.js";
-import { renderDictionary } from "./reader-dictionary.js";
+import { renderQuickTranslation } from "./reader-dictionary.js";
 import { saveHighlight } from "./reader-highlights.js";
+
+let openRectIndex = 0;
 
 export function visualBounds() {
   const viewport = window.visualViewport;
@@ -41,6 +42,7 @@ export function positionOverlay(element, anchor, centered = false) {
   const gap = 10 / readerZoom();
   updateOverlayScale(element);
   element.style.maxWidth = `${Math.max(0, bounds.width - gap * 2)}px`;
+  element.style.maxHeight = `${Math.max(0, bounds.height - gap * 2)}px`;
   const width = element.offsetWidth;
   const height = element.offsetHeight;
   const preferredLeft = centered
@@ -59,39 +61,37 @@ export function positionOverlay(element, anchor, centered = false) {
   element.style.top = `${top}px`;
 }
 
-export function showTranslation(event, highlight) {
+export function showTranslation(event, highlight, rectIndex) {
   event.stopPropagation();
   if (highlight.status === "failed" && highlight.source !== "pdf_import") {
     void saveHighlight(highlight);
   }
   readerState.openHighlightId = highlight.id;
+  openRectIndex = rectIndex;
   popoverWord.textContent = highlight.target;
-  const anchor = event.currentTarget.getBoundingClientRect();
-  if (highlight.status === "pending" && !highlight.quickTranslation?.length) {
-    void dictionaryLookup(highlight.target).then(groups => {
-      const current = highlights.get(highlight.id);
-      if (!current || current.status !== "pending" || !groups?.length) return;
-      current.quickTranslation = groups;
-      if (!popover.hidden && readerState.openHighlightId === current.id) {
-        renderPopoverText(current);
-        positionOverlay(popover, anchor);
-      }
-    }).catch(() => {});
-  }
-  renderPopoverText(highlight);
+  popoverDictionary.textContent = "Ищем быстрый перевод…";
+  popoverActionError.textContent = "";
   popover.hidden = false;
-  positionOverlay(popover, anchor);
+  renderHighlightContext(highlight);
+  void refreshHighlightDictionary();
 }
 
-export function renderPopoverText(highlight) {
+export function renderHighlightContext(highlight) {
+  let text = "Готовим перевод…";
   if (highlight.status === "ready") {
-    popoverTranslation.textContent = highlight.translations.join(" · ");
+    text = highlight.replacement || highlight.translations.join(" · ") || "Перевод недоступен.";
   } else if (highlight.status === "failed") {
-    popoverTranslation.textContent = highlight.error || "Перевод недоступен.";
-  } else {
-    const groups = highlight.quickTranslation || [];
-    renderDictionary(popoverTranslation, groups, "Выделение добавлено.");
+    text = highlight.error || "Перевод недоступен.";
   }
+  if (popoverTranslation.textContent !== text) popoverTranslation.textContent = text;
+  positionOpenHighlight();
+}
+
+export async function refreshHighlightDictionary() {
+  const highlight = highlights.get(readerState.openHighlightId);
+  if (!highlight || popover.hidden) return;
+  await renderQuickTranslation(popoverDictionary, highlight.target);
+  positionOpenHighlight();
 }
 
 export function hideTranslation(event) {
@@ -100,19 +100,19 @@ export function hideTranslation(event) {
   readerState.openHighlightId = null;
 }
 
-export function repositionOpenOverlays() {
-  if (!selectionPopover.hidden) positionOverlay(selectionPopover, readerState.selectionAnchor, true);
-  if (!popover.hidden && readerState.openHighlightId) {
-    const highlight = highlights.get(readerState.openHighlightId);
-    const page = highlight && pageStates.get(highlight.page);
-    const anchor = page?.shell.querySelector(".word-highlight");
-    if (anchor) positionOverlay(popover, anchor.getBoundingClientRect());
-  }
+function positionOpenHighlight() {
+  const highlight = highlights.get(readerState.openHighlightId);
+  if (popover.hidden || !highlight) return;
+  const page = pageStates.get(highlight.page);
+  const rects = page?.shell.querySelectorAll(`[data-highlight-id="${CSS.escape(highlight.id)}"]`);
+  const anchor = rects?.[openRectIndex] || rects?.[0];
+  if (anchor) positionOverlay(popover, anchor.getBoundingClientRect());
 }
 
 export function refreshZoomDependentUi() {
   updateReaderControlScales();
   scheduleQualityRefresh();
-  repositionOpenOverlays();
+  if (!selectionPopover.hidden) positionOverlay(selectionPopover, readerState.selectionAnchor, true);
+  positionOpenHighlight();
 }
 

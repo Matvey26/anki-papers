@@ -36,7 +36,16 @@
   </div>
   <div id="highlight-popover" class="highlight-popover" role="dialog" aria-label="Перевод выделения" hidden>
     <strong id="highlight-word"></strong>
-    <div class="dictionary-result" id="highlight-translation"></div>
+    <section aria-labelledby="highlight-context-label">
+      <h2 id="highlight-context-label">В этом контексте</h2>
+      <div id="highlight-translation" aria-live="polite"></div>
+    </section>
+    <section aria-labelledby="highlight-dictionary-label">
+      <h2 id="highlight-dictionary-label">Словарь</h2>
+      <div class="dictionary-result" id="highlight-dictionary"></div>
+      {{ dictionary_control("reader") }}
+    </section>
+    <div id="highlight-action-error" role="alert"></div>
     <button id="highlight-delete" class="highlight-delete" type="button" title="Убрать пример из Anki. При удалении последнего выделения обе стороны карточки удалятся.">Удалить выделение</button>
   </div>
 </div>

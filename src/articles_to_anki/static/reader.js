@@ -3,7 +3,7 @@ import { workspace, status, highlightDelete, selectionAction, readToggle, highli
 import { openPdf } from "./reader-pdf.js";
 import { scheduleProgressFromViewport, saveReadState } from "./reader-progress.js";
 import { captureSelection, scheduleSelectionCapture, hideSelectionAction, loadQuickTranslation } from "./reader-selection.js";
-import { hideTranslation, refreshZoomDependentUi, updateReaderControlScales } from "./reader-overlays.js";
+import { hideTranslation, refreshHighlightDictionary, refreshZoomDependentUi, updateReaderControlScales } from "./reader-overlays.js";
 import { saveHighlight, rememberHighlight, highlightSignature, drawPageHighlights, deleteOpenHighlight } from "./reader-highlights.js";
 
 updateReaderControlScales();
@@ -16,6 +16,7 @@ openPdf().catch((error) => {
 });
 window.addEventListener("dictionarychange", () => {
   if (readerState.chosenSelection) void loadQuickTranslation(readerState.chosenSelection);
+  void refreshHighlightDictionary();
 });
 document.addEventListener("selectionchange", () => scheduleSelectionCapture(300));
 document.addEventListener("pointerup", (event) => {

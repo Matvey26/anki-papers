@@ -10,6 +10,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from articles_to_anki.storage.database import get_database
 from flask import request
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
@@ -21,9 +22,15 @@ browser_api = pytest.importorskip("playwright.sync_api")
 
 def publish(directory, translation):
     groups = [{"part_of_speech": "прил.", "translations": [translation]}]
+    acute = [{"part_of_speech": "прил.", "senses": [
+        {"translations": ["острый", "тонкий"], "gloss": "Intense; sensitive; sharp."},
+        {"translations": ["неотложный", "срочный"], "gloss": "Urgent."},
+        {"translations": ["острый"], "gloss": "Of an angle less than 90 degrees."},
+        {"translations": ["острый"], "gloss": "Of a medical condition of recent or sudden onset."},
+    ]}]
     payload = {
-        "format": 1, "words": {"prone": 0, "unknowns": 1, "strasse": 0}, "folds": {"ß": "ss"},
-        "articles": [groups, [{"part_of_speech": "сущ.", "translations": ["неизвестные"]}]],
+        "format": 1, "words": {"prone": 0, "unknowns": 1, "strasse": 0, "acute": 2}, "folds": {"ß": "ss"},
+        "articles": [groups, [{"part_of_speech": "сущ.", "translations": ["неизвестные"]}], acute],
         "padding": random.Random(42).randbytes(32_768).hex(),
     }
     body = gzip.compress(json.dumps(payload).encode(), mtime=0)
@@ -47,7 +54,7 @@ def text_pdf():
         })}),
     })
     contents = DecodedStreamObject()
-    contents.set_data(b"BT /F1 14 Tf 30 150 Td (prone unknowns missing) Tj ET")
+    contents.set_data(b"BT /F1 14 Tf 30 150 Td (prone unknowns missing) Tj 0 -20 Td (She felt acute pain.) Tj ET")
     page.replace_contents(contents)
     stream = io.BytesIO()
     writer.write(stream)
@@ -62,6 +69,47 @@ def select_word(reader, word):
       getSelection().setBaseAndExtent(span.firstChild, start, span.firstChild, start + word.length);
       span.dispatchEvent(new PointerEvent("pointerup", {bubbles: true}));
     }""", word)
+
+
+def check_saved_acute(reader, app):
+    expect = browser_api.expect
+    reader.set_viewport_size({"width": 375, "height": 360})
+    reader.reload()
+    select_word(reader, "acute")
+    expect(reader.locator("#selection-translation li")).to_have_count(4)
+    with reader.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/highlights")) as saved:
+        reader.get_by_role("button", name="Добавить «acute»").click()
+    highlight = saved.value.json()["highlight"]
+    assert saved.value.ok and highlight["status"] == "pending"
+    open_word = reader.get_by_role("button", name="Перевод слова acute")
+    open_word.click()
+    dictionary = reader.get_by_role("region", name="Словарь").locator(".dictionary-result")
+    contextual = reader.get_by_role("region", name="В этом контексте").locator("#highlight-translation")
+    expect(contextual).to_have_text("Готовим перевод…")
+    expect(dictionary.locator("li")).to_have_count(4)
+    first_sense = dictionary.locator("li").first.element_handle()
+    scroll = dictionary.evaluate("node => { node.scrollTop = node.scrollHeight; return node.scrollTop }")
+    assert scroll > 0
+
+    # Finish the queued translation after the reader has opened and scrolled the local article.
+    with app.app_context():
+        database = get_database()
+        database.execute("UPDATE highlights SET status='ready', replacement=?, translations_json=? WHERE id=?",
+                         ("острую", json.dumps(["острый"]), highlight["id"]))
+        database.commit()
+    expect(contextual).to_have_text("острую", timeout=10000)
+    assert first_sense.evaluate("node => node.isConnected")
+    assert dictionary.evaluate("node => node.scrollTop") == scroll
+    expect(dictionary).to_contain_text("неотложный")
+
+    reader.reload()
+    expect(open_word).to_be_visible()
+    reader.context.set_offline(True)
+    open_word.click()
+    expect(contextual).to_have_text("острую")
+    expect(dictionary.locator("li")).to_have_count(4)
+    expect(dictionary).to_contain_text("срочный")
+    reader.context.set_offline(False)
 
 
 def test_download_update_and_local_reading(tmp_path: Path, monkeypatch):
@@ -173,13 +221,13 @@ def test_download_update_and_local_reading(tmp_path: Path, monkeypatch):
               dispatchEvent(new PageTransitionEvent("pageshow", {persisted: true}));
             })""")
             assert not queued
-            with reader.expect_response(lambda response: response.request.method == "POST"
-                                        and response.url.endswith("/highlights")) as saved:
-                reader.get_by_role("button", name="Добавить «prone»").click()
-            assert saved.value.ok and queued
+            check_saved_acute(reader, app)
+            assert queued
             settings = context.new_page()
             settings.goto(origin + "/settings")
             settings.get_by_role("button", name="Удалить с устройства").click()
+            expect(reader.locator("#highlight-dictionary")).to_contain_text("нужен словарь")
+            expect(reader.locator("#highlight-translation")).to_have_text("острую")
             select_word(reader, "unknowns")
             expect(reader.locator("#selection-translation")).to_contain_text("нужен словарь")
             home.reload()

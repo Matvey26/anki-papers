@@ -1,6 +1,5 @@
-import { hideTranslation } from "./reader-overlays.js";
-import { workspace, status, popover, popoverTranslation, highlightDelete, pageStates, highlights, highlightSignatures, savingHighlights, deletedHighlightIds, state as readerState } from "./reader-state.js";
-import { showTranslation, renderPopoverText } from "./reader-overlays.js";
+import { workspace, popover, popoverActionError, highlightDelete, pageStates, highlights, highlightSignatures, savingHighlights, deletedHighlightIds, state as readerState } from "./reader-state.js";
+import { hideTranslation, showTranslation, renderHighlightContext } from "./reader-overlays.js";
 
 export async function saveHighlight(highlight) {
   if (savingHighlights.has(highlight.id)) return;
@@ -39,7 +38,7 @@ export async function saveHighlight(highlight) {
         highlightSignatures.delete(highlightSignature(highlight));
         if (readerState.openHighlightId === highlight.id) readerState.openHighlightId = result.highlight.id;
       }
-      activeHighlight = {...result.highlight, quickTranslation: highlight.quickTranslation || []};
+      activeHighlight = result.highlight;
       rememberHighlight(activeHighlight);
     }
     if (!response.ok) throw new Error(result.error || "Автоперевод недоступен.");
@@ -70,11 +69,7 @@ export function syncStoredHighlights(payload) {
       highlightSignatures.delete(highlightSignature(highlight));
     }
   }
-  for (const highlight of payload.highlights) {
-    const previous = highlights.get(highlight.id);
-    if (previous?.quickTranslation) highlight.quickTranslation = previous.quickTranslation;
-    rememberHighlight(highlight);
-  }
+  for (const highlight of payload.highlights) rememberHighlight(highlight);
   for (const pageNumber of pageStates.keys()) drawPageHighlights(pageNumber);
   scheduleProcessingPoll(payload.processing_status);
 }
@@ -103,7 +98,7 @@ export function rememberHighlight(highlight) {
   if (previous) highlightSignatures.delete(highlightSignature(previous));
   highlights.set(highlight.id, highlight);
   highlightSignatures.add(highlightSignature(highlight));
-  if (readerState.openHighlightId === highlight.id && !popover.hidden) renderPopoverText(highlight);
+  if (readerState.openHighlightId === highlight.id && !popover.hidden) renderHighlightContext(highlight);
 }
 
 export function highlightSignature(highlight) {
@@ -123,17 +118,18 @@ export function drawPageHighlights(pageNumber) {
   layer.replaceChildren();
   for (const highlight of highlights.values()) {
     if (highlight.page !== pageNumber) continue;
-    for (const rectangle of highlight.rects) {
+    for (const [index, rectangle] of highlight.rects.entries()) {
       const bounds = pdfRectToViewport(rectangle, state.viewport);
       const button = document.createElement("button");
       button.type = "button";
       button.className = `word-highlight is-${highlight.status}`;
+      button.dataset.highlightId = highlight.id;
       button.style.left = `${bounds.left}px`;
       button.style.top = `${bounds.top}px`;
       button.style.width = `${bounds.width}px`;
       button.style.height = `${bounds.height}px`;
       button.setAttribute("aria-label", `Перевод слова ${highlight.target}`);
-      button.addEventListener("click", (event) => showTranslation(event, highlight));
+      button.addEventListener("click", (event) => showTranslation(event, highlight, index));
       layer.append(button);
     }
   }
@@ -161,6 +157,7 @@ export function pdfRectToViewport(rectangle, viewport) {
 export async function deleteOpenHighlight() {
   const highlight = highlights.get(readerState.openHighlightId);
   if (!highlight) return;
+  popoverActionError.textContent = "";
   highlightDelete.disabled = true;
   highlightDelete.textContent = "Удаляем…";
   try {
@@ -175,11 +172,10 @@ export async function deleteOpenHighlight() {
     deletedHighlightIds.add(highlight.id);
     highlights.delete(highlight.id);
     highlightSignatures.delete(highlightSignature(highlight));
-    popover.hidden = true;
-    readerState.openHighlightId = null;
+    if (readerState.openHighlightId === highlight.id) hideTranslation();
     drawPageHighlights(highlight.page);
   } catch (error) {
-    popoverTranslation.textContent = error.message;
+    if (readerState.openHighlightId === highlight.id) popoverActionError.textContent = error.message;
   } finally {
     highlightDelete.disabled = false;
     highlightDelete.textContent = "Удалить выделение";
