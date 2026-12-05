@@ -7,6 +7,15 @@ from pathlib import Path
 from articles_to_anki.quick_dictionary import StarDictDictionary, parse_entry
 
 
+# The verb entry in the pinned StarDict release, including its broken list.
+CONSIST_VERB = (
+    '<div>/<font color="gray">kənˈsɪst</font>/<br>\n'
+    '<div><font class="grammar" color="green">verb</font></div>'
+    '(archaic, intransitive) To exist or be compatible.<ol><li><div>из</div></li>'
+    '<li><div>скла́дываться</div></li><li><div>состоя́ть</div></li></ol></div>'
+)
+
+
 def write_dictionary(directory: Path, entries: list[tuple[str, str]]) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     index = bytearray()
@@ -100,6 +109,22 @@ def test_parse_entry_cleans_wiktionary_links_without_losing_short_i() -> None:
     ) == ("прил.", ["бумажный", "скорый"])
 
 
+def test_consist_repair_preserves_other_entries_and_complete_source_phrases(tmp_path: Path) -> None:
+    write_dictionary(tmp_path, [
+        ("consist", '<div><font class="grammar">verb</font><ol><li>Exist.<div>существова́ть</div></li>'
+                    '<li>Be made up of.<div>состоя́ть из</div></li></ol></div>'),
+        ("consist in", '<div><font class="grammar">verb</font><div>заключа́ться</div></div>'),
+        ("from", '<div><font class="grammar">preposition</font><div>из</div></div>'),
+    ])
+    dictionary = StarDictDictionary.load(tmp_path)
+    assert dictionary.lookup("consist")[0]["senses"] == [
+        {"gloss": "Exist.", "translations": ["существовать"]},
+        {"gloss": "Be made up of.", "translations": ["состоять из"]},
+    ]
+    assert dictionary.lookup("consist in")[0]["translations"] == ["заключаться"]
+    assert dictionary.lookup("from")[0]["translations"] == ["из"]
+
+
 def test_browser_package_preserves_senses_exceptions_and_competing_lemmas(tmp_path: Path) -> None:
     import hashlib
     import json
@@ -113,7 +138,7 @@ def test_browser_package_preserves_senses_exceptions_and_competing_lemmas(tmp_pa
         (wordnet / f"index.{name}").write_text("")
         (wordnet / f"{name}.exc").write_text("")
     (wordnet / "index.noun").write_text("child n\naxe n\nax n\naxis n\n")
-    (wordnet / "index.verb").write_text("see v\ngo v\nwrite v\n")
+    (wordnet / "index.verb").write_text("see v\ngo v\nwrite v\nconsist v\n")
     (wordnet / "noun.exc").write_text("children child\naxes ax axis\n")
     (wordnet / "verb.exc").write_text("saw see\nwent go\nwritten write\n")
     (wordnet / "LICENSE").write_text("WordNet notice")
@@ -121,11 +146,12 @@ def test_browser_package_preserves_senses_exceptions_and_competing_lemmas(tmp_pa
         ("saw", "noun", "пила"), ("see", "verb", "видеть"), ("child", "noun", "ребёнок"),
         ("axe", "noun", "топор"), ("ax", "noun", "колун"), ("axis", "noun", "ось"),
         ("go", "verb", "идти"), ("write", "verb", "писать"), ("rule out", "verb", "исключать"),
+        ("consist", "noun", "соста́в"),
     ]
     write_dictionary(source, [
         (word, f'<div><font class="grammar">{pos}</font><ol><li>A gloss.<div>{ru}</div></li></ol></div>')
         for word, pos, ru in entries
-    ])
+    ] + [("consist", CONSIST_VERB)])
     (source / "eng-rus.ifo").write_text("FreeDict/WikDict source")
     (source / "COPYING").write_text("FreeDict license")
     output = tmp_path / "browser"
@@ -144,6 +170,11 @@ def test_browser_package_preserves_senses_exceptions_and_competing_lemmas(tmp_pa
     assert lookup("axes")[0]["translations"] == ["колун", "ось"]
     assert [g["part_of_speech"] for g in lookup("saw")] == ["сущ.", "гл."]
     assert lookup("rule out")[0]["senses"] == [{"gloss": "A gloss.", "translations": ["исключать"]}]
+    assert lookup("consist")[0]["translations"] == ["состав"]
+    for word in ("consist", "consists", "consisting", "consisted"):
+        verb = next(group for group in lookup(word) if group["part_of_speech"] == "гл.")
+        assert verb["translations"] == ["складываться из", "состоять из"]
+        assert verb["senses"] == [{"gloss": "To be made up of parts.", "translations": verb["translations"]}]
     assert data["folds"]["ß"] == "ss"
     assert data["credits"]["wordnet"] == "WordNet notice"
     assert build_package(source, wordnet, output) == path

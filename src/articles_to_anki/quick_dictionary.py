@@ -80,12 +80,10 @@ class StarDictDictionary:
                 for offset, size in offsets:
                     dictionary.seek(offset)
                     entry = dictionary.read(size).decode("utf-8")
-                    part_of_speech, translations = parse_entry(entry)
+                    part_of_speech, translations, entry_senses = _read_article(key, entry)
                     if not translations:
                         continue
-                    parser = _SenseParser()
-                    parser.feed(entry)
-                    for sense in parser.senses:
+                    for sense in entry_senses:
                         if sense not in senses[part_of_speech]:
                             senses[part_of_speech].append(sense)
                     values = groups.setdefault(part_of_speech, [])
@@ -124,6 +122,18 @@ def parse_entry(entry: str) -> tuple[str, list[str]]:
 def clean_translation(text: str) -> str:
     value = _WIKI_LINK_RE.sub(r"\1", text).replace("\u0301", "")
     return " ".join(value.split()).strip(" ,;")
+
+
+def _read_article(headword: str, entry: str) -> tuple[str, list[str], list[dict]]:
+    part, translations = parse_entry(entry)
+    # FreeDict/WikDict 2025.11.23 lists the shared preposition as an alternative
+    # and pairs these fragments with the unrelated archaic sense of “consist”.
+    if headword == "consist" and part == "гл." and set(translations) == {"из", "складываться", "состоять"}:
+        phrases = ["складываться из", "состоять из"]
+        return part, phrases, [{"gloss": "To be made up of parts.", "translations": phrases}]
+    parser = _SenseParser()
+    parser.feed(entry)
+    return part, translations, parser.senses
 
 
 class _SenseParser(HTMLParser):
