@@ -5,7 +5,6 @@ import io
 import json
 import random
 import re
-import shutil
 import threading
 from pathlib import Path
 
@@ -14,8 +13,8 @@ from articles_to_anki.storage.database import get_database
 from flask import request
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+from support_browser import live_browser
 from support_webapp import csrf, identify, make_app
-from werkzeug.serving import make_server
 
 browser_api = pytest.importorskip("playwright.sync_api")
 
@@ -141,20 +140,9 @@ def test_download_update_and_local_reading(tmp_path: Path, monkeypatch):
     client = app.test_client()
     token = csrf(identify(client))
     client.post("/upload/pdf", data={"csrf_token": token, "file": (text_pdf(), "reading.pdf")})
-    server = make_server("127.0.0.1", 0, app, threaded=True)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    origin = f"http://127.0.0.1:{server.server_port}"
     expect = browser_api.expect
     try:
-        with browser_api.sync_playwright() as playwright:
-            chrome = (shutil.which("google-chrome") or shutil.which("chromium")
-                      or "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
-            if not Path(chrome).is_file():
-                chrome = playwright.chromium.executable_path
-            if not Path(chrome).is_file():
-                pytest.skip("Chromium is not installed")
-            browser = playwright.chromium.launch(executable_path=chrome)
+        with live_browser(app) as (browser, origin):
             context = browser.new_context()
             context.add_cookies([{"name": "session", "value": client.get_cookie("session").value, "url": origin}])
             home, reader, settings = (context.new_page() for _ in range(3))
@@ -235,9 +223,5 @@ def test_download_update_and_local_reading(tmp_path: Path, monkeypatch):
             assert sum(initial.name in path for path in requests) == 1
             assert sum(update.name in path for path in requests) == 2
             assert all("/api/quick-translation" not in path for path in requests)
-            browser.close()
     finally:
         resume.set()
-        server.shutdown()
-        thread.join()
-        server.server_close()

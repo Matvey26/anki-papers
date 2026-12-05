@@ -4,6 +4,7 @@ import io
 import re
 from pathlib import Path
 
+from PIL import Image
 from pypdf import PdfWriter
 
 import articles_to_anki.cards.llm_cache as ref_cards_llm_cache
@@ -28,6 +29,12 @@ def pdf_bytes(page_count: int = 1) -> io.BytesIO:
     writer.write(stream)
     stream.seek(0)
     return stream
+
+
+def screenshot_bytes(image_format="PNG", color="navy") -> bytes:
+    stream = io.BytesIO()
+    Image.new("RGB", (24, 16), color=color).save(stream, format=image_format)
+    return stream.getvalue()
 
 
 def make_app(tmp_path: Path, **config):

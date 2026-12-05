@@ -1,0 +1,48 @@
+<button id="feedback-open" class="round-icon-button feedback-launcher" type="button"
+        aria-label="Обратная связь" title="Сообщить о баге или предложить изменение"
+        aria-haspopup="dialog" aria-controls="feedback-dialog">
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="m8 3 2 2m6-2-2 2M9 8a3 3 0 0 1 6 0M7 10 4 8m3 6H3m5 4-3 3m12-11 3-2m-3 6h4m-5 4 3 3"/>
+    <rect x="7" y="8" width="10" height="12" rx="5"/><path d="M12 12v7"/>
+  </svg>
+</button>
+<div id="feedback-sent" class="feedback-toast" role="status"></div>
+<dialog id="feedback-dialog" class="confirm-dialog feedback-dialog" aria-labelledby="feedback-title">
+  <form id="feedback-form" method="post" enctype="multipart/form-data" action="{{ url_for('submit_feedback') }}"
+        data-max-files="{{ feedback_limits.files }}" data-max-bytes="{{ feedback_limits.file_bytes }}">
+    <header class="feedback-header">
+      <h2 id="feedback-title">Обратная связь</h2>
+      <button class="feedback-close" type="button" aria-label="Закрыть">×</button>
+    </header>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="page" value="{{ request.path }}">
+    <fieldset class="feedback-fields">
+      <fieldset class="feedback-kinds">
+        <legend class="feedback-sr-only">Тип сообщения</legend>
+        <label><input type="radio" name="kind" value="bug" checked><span>Баг</span></label>
+        <label><input type="radio" name="kind" value="idea"><span>Предложение</span></label>
+      </fieldset>
+      <div class="feedback-field">
+        <label for="feedback-message">Описание</label>
+        <textarea name="message" id="feedback-message" rows="4" maxlength="{{ feedback_limits.message }}"
+                  placeholder="Что произошло?"></textarea>
+      </div>
+      <div class="feedback-field">
+        <label for="feedback-files">Скриншоты</label>
+        <label class="feedback-picker" for="feedback-files">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
+               stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="m8 13 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l9-9"/>
+          </svg>
+          Выбрать файлы
+          <input type="file" id="feedback-files" class="feedback-sr-only" multiple
+                 accept="{{ feedback_limits.accept }}" aria-label="Скриншоты" aria-describedby="feedback-file-help">
+        </label>
+        <small id="feedback-file-help">Можно вставить из буфера. До {{ feedback_limits.files }} файлов PNG, JPEG или WebP по {{ feedback_limits.file_bytes // 1048576 }} МБ.</small>
+        <ul id="feedback-previews" aria-label="Прикреплённые скриншоты"></ul>
+      </div>
+      <div class="feedback-error" role="alert"></div>
+      <button type="submit" class="primary feedback-submit">Отправить</button>
+    </fieldset>
+  </form>
+</dialog>

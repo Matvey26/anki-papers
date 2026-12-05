@@ -9,6 +9,7 @@
   <script type="module" src="{{ url_for('static', filename='dictionary-ui.js') }}"></script>
   {% endif %}
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='feedback.css') }}">
 </head>
 <body class="{% block body_class %}{% endblock %}">
   {% block chrome %}
@@ -45,6 +46,8 @@
     {% endwith %}
     {% block content %}{% endblock %}
   </main>
+  {% include "feedback.html" %}
+  <script type="module" src="{{ url_for('static', filename='feedback.js') }}"></script>
   {% block scripts %}{% endblock %}
   {% if session.get('user_id') %}<script src="{{ url_for('static', filename='sync-status.js') }}"></script>{% endif %}
 </body>

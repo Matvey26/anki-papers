@@ -30,6 +30,25 @@ def init_database(app: Flask) -> None:
                 password_set_at TEXT,
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS feedback_reports (
+                id TEXT PRIMARY KEY,
+                user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                guest_bucket TEXT,
+                kind TEXT NOT NULL CHECK(kind IN ('bug', 'idea')),
+                message TEXT NOT NULL,
+                page TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_feedback_guest ON feedback_reports(guest_bucket)
+                WHERE guest_bucket IS NOT NULL;
+            CREATE TABLE IF NOT EXISTS feedback_screenshots (
+                report_id TEXT NOT NULL REFERENCES feedback_reports(id) ON DELETE CASCADE,
+                position INTEGER NOT NULL,
+                filename TEXT NOT NULL,
+                media_type TEXT NOT NULL,
+                content BLOB NOT NULL,
+                PRIMARY KEY (report_id, position)
+            );
             CREATE TABLE IF NOT EXISTS documents (
                 id TEXT PRIMARY KEY,
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

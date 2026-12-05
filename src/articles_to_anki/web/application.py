@@ -74,6 +74,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     from articles_to_anki.web.routes.settings import register as register_settings
     register_settings(app)
 
+    from articles_to_anki.web.routes.feedback import register as register_feedback
+    register_feedback(app)
+
     from articles_to_anki.web.routes.dictionary import register as register_dictionary
     register_dictionary(app)
 
